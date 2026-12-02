@@ -13,7 +13,7 @@ saved with the data, so any session can be replayed.
 
 ## Try it locally
 Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, and `?push=glide`
-switches back to the original gliding push (`push_compare.html` shows both side by side).
+switches back to the original gliding push.
 With no DataPipe ID set, the data downloads as a CSV at the end.
 
 ## Before you collect data
