@@ -1,5 +1,12 @@
 /*
- * The alien vector puppet tosses, squashes, pushes, peels and squeezes an object.
+ * The alien vector puppet tosses, squashes, pushes and peels an object.
+ *
+ * CURRENT ORDER OF ACTIONS (keep this list in sync with the list returned by buildTimeline):
+ *   1. Toss            - holds the object, winds up and throws it; it lands on the ground to the right
+ *   2. Jump & squash   - jumps onto the object and squashes it flat
+ *   3. Push            - hops down behind it, puts both hands on its side, pushes it back and forth (2x)
+ *   4. Peel            - puts both hands on its side, lifts it, peels the whole skin (front face included)
+ *                        off from left to right, and drops the skin on the ground
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
@@ -291,19 +298,12 @@
     return [p0[0] + vx * t, p0[1] + vy * t - 0.5 * GRAVITY * t ** 2];
   }
 
+  // z of the object while tossed: in front of the far arm, behind the body and the near arm
+  const TOSS_Z = 3.1;
+
   function held(fig_x, foot_y, crouch, arm, h) {
     const hand = skeleton(fig_x, foot_y, crouch, arm).hand;
-    return { obj_x: hand[0] + 0.1, obj_bottom: hand[1] - 0.12, obj_h: h };
-  }
-
-  function topAt(obj, xf) {
-    const u = obj.unit_xy;
-    const ys = [];
-    for (let i = 0; i < u.length; i++) {
-      const [x0, y0] = u[i], [x1, y1] = u[(i + 1) % u.length];
-      if (x0 !== x1 && Math.min(x0, x1) <= xf && xf <= Math.max(x0, x1)) ys.push(y0 + ((xf - x0) / (x1 - x0)) * (y1 - y0));
-    }
-    return Math.max(...ys);
+    return { obj_x: hand[0] + 0.1, obj_bottom: hand[1] - 0.12, obj_h: h, obj_z: TOSS_Z };
   }
 
   function interp(t, s, v) {
@@ -340,25 +340,35 @@
     return X.map((x, i) => [x, Y[i]]);
   }
 
-  function resamplePath(pts, n) {
-    const s = cumlen(pts);
-    const t = linspace(0, s[s.length - 1], n);
-    const X = interp(t, s, pts.map((p) => p[0])), Y = interp(t, s, pts.map((p) => p[1]));
-    return X.map((x, i) => [x, Y[i]]);
-  }
-
-  /** A lighter tint of a CSS colour (mix with white by f), for the inside of a peeled object. */
-  function lighten(color, f) {
+  /** Mix a CSS colour with white (to = 255) or black (to = 0) by f. */
+  function mixColor(color, to, f) {
     try {
       const c = document.createElement("canvas").getContext("2d");
       c.fillStyle = color;
       const hex = c.fillStyle;
       if (hex[0] !== "#") return color;
       const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
-      return `rgb(${v.map((x) => Math.round(x + (255 - x) * f)).join(",")})`;
+      return `rgb(${v.map((x) => Math.round(x + (to - x) * f)).join(",")})`;
     } catch (e) {
       return color;
     }
+  }
+  /** A lighter tint of a CSS colour, for the flesh of a peeled object. */
+  const lighten = (color, f) => mixColor(color, 255, f);
+  /** A darker shade of a CSS colour, for the underside of the peeled skin. */
+  const darken = (color, f) => mixColor(color, 0, f);
+
+  /** The part of polygon `poly` where dot(p, n) >= s (or <= s when `below`), Sutherland-Hodgman. */
+  function clipHalf(poly, n, s, below = false) {
+    const f = (p) => (below ? -1 : 1) * (p[0] * n[0] + p[1] * n[1] - s);
+    const out = [];
+    for (let i = 0; i < poly.length; i++) {
+      const a = poly[i], b = poly[(i + 1) % poly.length];
+      const fa = f(a), fb = f(b);
+      if (fa >= 0) out.push(a);
+      if ((fa >= 0) !== (fb >= 0)) out.push(lerpP(a, b, fa / (fa - fb)));
+    }
+    return out;
   }
 
   /** Move each edge of a counter-clockwise polygon (its corner points) inwards by d, mitred at the corners. */
@@ -374,23 +384,43 @@
     });
   }
 
-  const LIQUID = "#7cc7e8";
-
   const PUSH_CROUCH = 1.0, PUSH_ARM = 0.25;
+  // the drawn palm is a circle of radius 0.075 centred 0.88 of the way along the arm
+  const PALM = 0.88 * ARM, PALM_GAP = 0.068;
+  // heights (fraction of the object's height) where the near and far palms touch its side
+  const PUSH_NEAR_Y = 0.45, PUSH_FAR_Y = 0.8;
+  const palmOf = ([root, hand]) => add(root, mul(sub(hand, root), PALM / ARM));
 
+  /**
+   * Where a palm centre should be to touch the object's left (near) side at height fraction yu,
+   * relative to the object's bottom-centre.
+   */
+  function sideContact(obj, obj_h, yu) {
+    const u = obj.unit_xy;
+    let best = null;
+    for (let i = 0; i < u.length; i++) {
+      const [x0, y0] = u[i], [x1, y1] = u[(i + 1) % u.length];
+      if (y0 === y1 || yu < Math.min(y0, y1) || yu > Math.max(y0, y1)) continue;
+      const x = x0 + ((yu - y0) / (y1 - y0)) * (x1 - x0);
+      if (!best || x < best.x) best = { x, e: [(x1 - x0) * obj.width, (y1 - y0) * obj_h] };
+    }
+    let n = [-best.e[1], best.e[0]];
+    if (n[0] > 0) n = mul(n, -1);
+    return add([best.x * obj.width, yu * obj_h], mul(n, PALM_GAP / norm(n)));
+  }
+
+  /** Torso lean that puts the near palm on the object's side, and the hip's offset behind the object. */
   function pushPose(obj, obj_h) {
-    const xf = -0.18;
-    // the drawn palm's lowest point sits ~0.02 above the skeleton hand, so aim just below the top
-    const target = [xf * obj.width, topAt(obj, xf) * obj_h - 0.01];
-    const hand = (lean) => skeleton(0, 0, PUSH_CROUCH, PUSH_ARM, lean).hand;
-    let lo = 0, hi = 1.3;
+    const target = sideContact(obj, obj_h, PUSH_NEAR_Y);
+    const palm = (lean) => palmOf(skeleton(0, 0, PUSH_CROUCH, PUSH_ARM, lean).arms[0]);
+    let lo = 0, hi = 1.5;
     for (let i = 0; i < 40; i++) {
       const mid = (lo + hi) / 2;
-      if (hand(mid)[1] > target[1]) lo = mid;
+      if (palm(mid)[1] > target[1]) lo = mid;
       else hi = mid;
     }
     const lean = (lo + hi) / 2;
-    return [lean, hand(lean)[0] - target[0]];
+    return [lean, palm(lean)[0] - target[0]];
   }
 
   /**
@@ -402,7 +432,7 @@
   function buildTimeline(obj, pushStyle = "arms") {
     const h = obj.height;
     const hs = h * SQUASH_RATIO;
-    const toss = "1. Toss", jump = "2. Jump & squash", push = "3. Push", peel = "4. Peel", squeeze = "5. Squeeze";
+    const toss = "1. Toss", jump = "2. Jump & squash", push = "3. Push", peel = "4. Peel";
     const pose = (fig_x, foot_y, crouch, arm, lean = 0, o = {}) => ({ fig_x, foot_y, crouch, arm, lean, ...o });
 
     // --- toss
@@ -419,7 +449,7 @@
     const flight_t = 1.0;
     const flight = (u) => {
       const [x, b] = ballistic([release.obj_x, release.obj_bottom], [LAND_X, 0], flight_t, u * flight_t);
-      return pose(FIG_X, 0, 0, lerp(2.4, 0.15, ease(u / 0.5)), 0, { obj_x: x, obj_bottom: b, obj_h: h });
+      return pose(FIG_X, 0, 0, lerp(2.4, 0.15, ease(u / 0.5)), 0, { obj_x: x, obj_bottom: b, obj_h: h, obj_z: TOSS_Z });
     };
     const rest = () => pose(FIG_X, 0, 0, 0.15, 0, { obj_x: LAND_X, obj_bottom: 0, obj_h: h });
 
@@ -448,90 +478,107 @@
       const [x, y] = ballistic([LAND_X, hs], [behind, 0], hop_t, u * hop_t);
       return pose(x, y, 0.15 + 0.25 * Math.sin(PI * u), lerp(0.2, -0.5, ease(u)), 0, onGround(hs));
     };
-    const bend = (u) => {
-      const e = ease(u);
-      return pose(behind, 0, lerp(0.15, C, e), lerp(-0.5, A, e), lerp(0, lean, e), onGround(hs));
+    // palm targets on the object's near side (both hands), and the far arm that reaches them
+    const nearT = add([LAND_X, 0], sideContact(obj, hs, PUSH_NEAR_Y));
+    const farT = add([LAND_X, 0], sideContact(obj, hs, PUSH_FAR_Y));
+    const farReach = (root, target) => {
+      const v = sub(target, root);
+      return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v) / (PALM / ARM), ARM) };
     };
+    const farStart = farReach(skeleton(behind, 0, C, A, lean).arms[0][0], farT);
+    // blend the far arm from its default (near arm + 0.15) to touching the object
+    const farBlend = (a, e) => ({ arm2: lerp(a + 0.15, farStart.arm2, e), len2: lerp(ARM, farStart.len2, e) });
+    const bend = (u) => {
+      const e = ease(u), a = lerp(-0.5, A, e);
+      return pose(behind, 0, lerp(0.15, C, e), a, lerp(0, lean, e), { ...onGround(hs), ...farBlend(a, e) });
+    };
+    const touching = () => pose(behind, 0, C, A, lean, { ...onGround(hs), ...farStart });
     const pushed = (dd) => ({ obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hs });
     const plantedFeet = [[behind - 0.1, 0], [behind + 0.1, 0]];
-    // "arms": feet planted, hips rock forward a little, torso lean + arm angle solved so the hand stays on the object
-    const handStart = skeleton(behind, 0, C, A, lean).hand;
+    // "arms": feet planted, hips rock forward a little, torso lean + arm angle solved so the palms stay on the object's side
     const reachPose = (dd) => {
       const hipX = behind + 0.4 * dd;
-      const target = add(handStart, [dd, 0]);
+      const target = add(nearT, [dd, 0]);
       const rootAt = (ln) => skeleton(hipX, 0, C, 0, ln).arms[0][0];
       let lo = 0, hi = 1.5; // the shoulder gets closer to the target as the torso leans further
       for (let i = 0; i < 40; i++) {
         const mid = (lo + hi) / 2;
-        if (norm(sub(target, rootAt(mid))) > ARM) lo = mid;
+        if (norm(sub(target, rootAt(mid))) > PALM) lo = mid;
         else hi = mid;
       }
       const ln = (lo + hi) / 2;
-      const v = sub(target, rootAt(ln));
-      return pose(hipX, 0, C, Math.atan2(v[0], -v[1]), ln, { feet: plantedFeet, ...pushed(dd) });
+      const root = rootAt(ln), v = sub(target, root);
+      const far = farReach(root, add(farT, [dd, 0]));
+      return pose(hipX, 0, C, Math.atan2(v[0], -v[1]), ln, { feet: plantedFeet, ...pushed(dd), ...far });
     };
     const slide = (d0, d1) => (u) => {
       const dd = lerp(d0, d1, ease(u));
       if (pushStyle === "arms") return reachPose(dd);
-      return pose(behind + dd, 0, C, A, lean, pushed(dd));
+      return pose(behind + dd, 0, C, A, lean, { ...pushed(dd), ...farStart });
     };
     const straighten = (u) => {
-      const e = ease(u);
-      return pose(behind, 0, lerp(C, 0, e), lerp(A, 0.15, e), lerp(lean, 0, e), onGround(hs));
+      const e = ease(u), a = lerp(A, 0.15, e);
+      return pose(behind, 0, lerp(C, 0, e), a, lerp(lean, 0, e), { ...onGround(hs), ...farBlend(a, 1 - e) });
     };
     const done = () => pose(behind, 0, 0, 0.15, 0, onGround(hs));
 
-    // --- pick it up, then peel off the outer layer
+    // --- pick it up, then peel off the whole skin
     const HELD_Z = 3.55; // between the far arm (behind) and the near arm (in front)
     const heldAt = (c, a, ln = 0) => {
       const hand = skeleton(behind, 0, c, a, ln).hand;
       return [hand[0] + 0.1, hand[1] - 0.12];
     };
     const bendDown = (u) => {
-      const e = ease(u);
-      return pose(behind, 0, lerp(0, C, e), lerp(0.15, A, e), lerp(0, lean, e), onGround(hs));
+      const e = ease(u), a = lerp(0.15, A, e);
+      return pose(behind, 0, lerp(0, C, e), a, lerp(0, lean, e), { ...onGround(hs), ...farBlend(a, e) });
     };
+    // the object moves with the near palm; its grip slides from the side to the usual held position
+    const gripStart = sub([LAND_X, 0], nearT);
+    const nearPalm = (c, a, ln) => palmOf(skeleton(behind, 0, c, a, ln).arms[0]);
+    const gripEnd = sub(heldAt(0, 1.3), nearPalm(0, 1.3, 0));
     const lift = (u) => {
       const e = ease(u);
       const c = lerp(C, 0, e), a = lerp(A, 1.3, e), ln = lerp(lean, 0, e);
-      const [x, b] = lerpP([LAND_X, 0], heldAt(c, a, ln), e);
-      return pose(behind, 0, c, a, ln, { obj_x: x, obj_bottom: b, obj_h: hs, obj_z: HELD_Z });
+      const [x, b] = add(nearPalm(c, a, ln), lerpP(gripStart, gripEnd, ease(clip((u - 0.25) / 0.75, 0, 1))));
+      return pose(behind, 0, c, a, ln, { obj_x: x, obj_bottom: b, obj_h: hs, obj_z: HELD_Z, ...farBlend(a, 1 - e) });
     };
     const objStart = resampleClosed(obj.outline(0, 0, hs));
     const HOLD_A = 1.3;
     const base = heldAt(0, HOLD_A); // bottom-centre of the object in the near hand
-    const LAYER = 0.04;             // thickness of the peel
-    // clockwise from the top-left corner, so the peel runs along the top first
+    const LAYER = 0.04;             // thickness of the skin (the peeled object is this much smaller)
     const toCW = (loop) => shift([loop[0], ...loop.slice(1).reverse()], base);
     const outerCW = toCW(objStart);
     const innerCW = toCW(resampleClosed(insetCCW(obj.outline(0, 0, hs), LAYER)));
-    const midCW = outerCW.map((p, i) => lerpP(p, innerCW[i], 0.5));
-    const N = outerCW.length;
-    const perimeter = cumlen([...midCW, midCW[0]])[N];
     const flesh = lighten(obj.color, 0.45);
+    const underside = darken(obj.color, 0.25);
     const shapeOf = (z, pts, fill) => ({ z, pts, fill, stroke: INK, lw: 1.5, closed: true });
+
+    // The whole skin (front face included) comes off as one sheet. A vertical peel line sweeps across
+    // the object from its near (left) edge to its far edge. Skin the line has passed is lifted off and
+    // laid back towards the alien along FOLD, showing its darker underside; the far hand holds the
+    // sheet by its top-left corner.
+    const n = [1, 0];
+    const dot = (p) => p[0];
+    const corner = outerCW.reduce((m, p) => (p[0] < m[0] - 1e-6 || (Math.abs(p[0] - m[0]) <= 1e-6 && p[1] > m[1]) ? p : m));
+    const s0 = dot(corner), s1 = Math.max(...outerCW.map(dot));
+    const FOLD = [-0.85, 0.45]; // back towards the alien and up (it is also tilted out towards the viewer)
+    const fold = (p, sf) => { const d = sf - dot(p); return add(add(p, mul(n, d)), mul(FOLD, d)); };
+    const peelAt = (e) => {
+      const sf = lerp(s0, s1 + 1e-6, e);
+      return {
+        skin: clipHalf(outerCW, n, sf),                                  // still on the object
+        flap: clipHalf(outerCW, n, sf, true).map((p) => fold(p, sf)),     // peeled off, folded up
+        hand: fold(corner, sf),
+      };
+    };
 
     const farRoot = skeleton(behind, 0, 0, HOLD_A).arms[1][0];
     const farArm = (target) => {
       const v = sub(target, farRoot);
-      return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v), ARM) };
+      return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v) / (PALM / ARM), ARM) };
     };
     const FAR_REST = HOLD_A + 0.15;
-    const peelStart = farArm(midCW[0]);
-    const PULL_A = 2.3; // far arm raised up and forward, holding the end of the peel
-    const pullHand = (e) => {
-      const a = lerp(peelStart.arm2, PULL_A, e), len = lerp(peelStart.len2, ARM, e);
-      return add(farRoot, mul([Math.sin(a), -Math.cos(a)], len));
-    };
-    // centre line of the peeled strip: from where it is still attached, up to the hand, the rest hanging down
-    const peelLine = (k, hand, L) => {
-      const A = midCW[k % N];
-      const extra = L - norm(sub(hand, A));
-      const pts = [A, hand];
-      if (extra > 0.01) pts.push(add(hand, [0.03, -0.5 * extra]), add(hand, [0, -extra]));
-      return resamplePath(pts, 40);
-    };
-    const strip = (line) => shapeOf(HELD_Z + 0.002, ribbon(line, LAYER, LAYER), obj.color);
+    const peelStart = farArm(corner);
     const held_ = (o) => pose(behind, 0, 0, HOLD_A, 0, { obj_z: HELD_Z, ...o });
 
     const reachPeel = (u) => {
@@ -539,65 +586,28 @@
       return held_({ obj_xy: outerCW, arm2: lerp(FAR_REST, peelStart.arm2, e), len2: lerp(ARM, peelStart.len2, e) });
     };
     const peeling = (u) => {
-      const e = ease(u);
-      const k = Math.min(Math.floor(u * N), N - 1);
-      const hand = pullHand(e);
-      const ring = [...outerCW.slice(k), outerCW[0], innerCW[0], ...innerCW.slice(k).reverse()];
-      const extra = [shapeOf(HELD_Z + 0.001, ring, obj.color)];
-      if (u * perimeter > 0.03) extra.push(strip(peelLine(k, hand, u * perimeter)));
+      const { skin, flap, hand } = peelAt(ease(u));
+      const extra = [];
+      if (skin.length > 2) extra.push(shapeOf(HELD_Z + 0.001, skin, obj.color));
+      if (flap.length > 2) extra.push(shapeOf(HELD_Z + 0.002, flap, underside));
       return held_({ obj_xy: innerCW, obj_fill: flesh, ...farArm(hand), extra });
     };
-    const releasedLine = peelLine(N - 1, pullHand(1), perimeter);
-    const pileLine = linspace(-0.22, 0.22, 40).map((x, i) => [base[0] + 0.05 + x, 0.03 + 0.07 * Math.abs(Math.sin((5 * PI * i) / 39))]);
-    const pile = strip(pileLine);
+    // once fully peeled the sheet is dropped and lands crumpled on the ground
+    const released = peelAt(1);
+    // each point of the sheet goes to the same angle around a low, lumpy heap (flat on the ground)
+    const mid = mul(released.flap.reduce(add, [0, 0]), 1 / released.flap.length);
+    const pileXY = released.flap.map((p) => {
+      const th = Math.atan2(p[1] - mid[1], p[0] - mid[0]);
+      const top = Math.max(Math.sin(th), 0) * (0.08 + 0.025 * Math.sin(5 * th));
+      return [base[0] + 0.05 + 0.24 * Math.cos(th), 0.005 + top];
+    });
+    const pile = shapeOf(HELD_Z + 0.002, pileXY, underside);
     const dropPeel = (u) => {
       const e = ease(u);
-      const line = lerpPts(releasedLine, pileLine, u * u);
-      return held_({ obj_xy: innerCW, obj_fill: flesh, arm2: lerp(PULL_A, FAR_REST, e), extra: [strip(line)] });
+      const sheet = shapeOf(HELD_Z + 0.002, lerpPts(released.flap, pileXY, u * u), underside);
+      return held_({ obj_xy: innerCW, obj_fill: flesh, ...farArm(released.hand), arm2: lerp(farArm(released.hand).arm2, FAR_REST, e), len2: lerp(farArm(released.hand).len2, ARM, e), extra: [sheet] });
     };
     const peeled = () => held_({ obj_xy: innerCW, obj_fill: flesh, extra: [pile] });
-
-    // --- squeeze it with both hands; liquid spurts out of the top and pools on the ground
-    const SQ_T = 3.2;
-    const PULSES = [0.9, 2.3];          // times of the two hardest squeezes (s)
-    const squeezeAt = (t) => PULSES.reduce((m, tc) => Math.max(m, Math.exp(-(((t - tc) / 0.35) ** 2))), 0);
-    const grip = skeleton(behind, 0, 0, HOLD_A).hand;
-    const cx = base[0];
-    const squeezed = (k) =>
-      innerCW.map(([x, y]) => [cx + (x - cx) * (1 - 0.5 * k * Math.exp(-(((y - grip[1]) / 0.12) ** 2))), base[1] + (y - base[1]) * (1 + 0.35 * k)]);
-    const topY = Math.max(...squeezed(1).map((p) => p[1]));
-    const spout = [cx + 0.02, topY];
-    const hash = (i) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
-    const drops = [];
-    PULSES.forEach((tc, j) => {
-      for (let i = 0; i < 14; i++) {
-        const q = 14 * j + i;
-        drops.push({ te: tc - 0.25 + (0.5 * i) / 14, vx: 0.35 + 0.6 * hash(q), vy: 1.6 + 1.2 * hash(q + 100) });
-      }
-    });
-    drops.forEach((d) => {
-      // time to fall from the spout back to the ground
-      d.tl = (d.vy + Math.sqrt(d.vy ** 2 + 2 * GRAVITY * spout[1])) / GRAVITY;
-      d.xl = spout[0] + d.vx * d.tl;
-    });
-    const puddleX = drops.reduce((s, d) => s + d.xl, 0) / drops.length;
-    const puddle = (frac) => ({ z: 1.5, pts: ellipse([puddleX, 0.02], 0.4 * Math.sqrt(frac), 0.035), fill: LIQUID, stroke: INK, lw: 1.0, closed: true });
-    const squeezing = (u) => {
-      const t = u * SQ_T, k = squeezeAt(t);
-      const a = HOLD_A - 0.07 * k;
-      const extra = [pile];
-      let landed = 0;
-      for (const d of drops) {
-        const dt = t - d.te;
-        if (dt <= 0) continue;
-        if (dt >= d.tl) { landed++; continue; }
-        const p = [spout[0] + d.vx * dt, spout[1] + d.vy * dt - 0.5 * GRAVITY * dt * dt];
-        extra.push({ z: HELD_Z + 0.003, pts: ellipse(p, 0.03, 0.03, 16), fill: LIQUID, stroke: INK, lw: 1.0, closed: true });
-      }
-      if (landed) extra.push(puddle(landed / drops.length));
-      return pose(behind, 0, 0.06 * k, a, 0, { obj_xy: squeezed(k), obj_fill: flesh, obj_z: HELD_Z, arm2: a, extra });
-    };
-    const squeezedDone = () => ({ ...squeezing(1), extra: [pile, puddle(1)] });
 
     const pushes = [];
     const { dist, dur } = PUSH_STYLE[pushStyle] || PUSH_STYLE.arms;
@@ -606,10 +616,9 @@
     return [
       [0.8, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
       [0.45, jump, crouchDown], [jump_t, jump, airborne], [0.3, jump, squash], [0.5, jump, recover], [0.8, jump, stand],
-      [hop_t, push, hopDown], [0.5, push, bend], ...pushes, [0.5, push, straighten], [1.0, push, done],
-      [0.5, peel, bendDown], [0.7, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
-      [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [0.6, peel, peeled],
-      [SQ_T, squeeze, squeezing], [1.2, squeeze, squeezedDone],
+      [hop_t, push, hopDown], [0.5, push, bend], [0.3, push, touching], ...pushes, [0.5, push, straighten], [1.0, push, done],
+      [0.5, peel, bendDown], [0.3, peel, touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
+      [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
     ];
   }
 
@@ -654,7 +663,7 @@
     return ctx;
   }
 
-  function drawFrame(ctx, style, obj, label, s, showLabels) {
+  function drawFrame(ctx, style, obj, s) {
     const X = (x) => (x - XLIM[0]) * PX_PER_UNIT;
     const Y = (y) => (YLIM[1] - y) * PX_PER_UNIT;
     ctx.fillStyle = "white";
@@ -684,24 +693,10 @@
         ctx.stroke();
       }
     }
-
-    if (showLabels) {
-      ctx.textAlign = "center";
-      ctx.textBaseline = "top";
-      const text = (str, y, pt, font, color) => {
-        ctx.font = `${font} ${pt * PT}px "DejaVu Sans", Helvetica, Arial, sans-serif`;
-        ctx.fillStyle = color;
-        ctx.fillText(str, X(1.0), Y(y));
-      };
-      text(obj.label.charAt(0).toUpperCase() + obj.label.slice(1), 4.0, 18, "bold", INK);
-      text(label, 3.7, 13, "", "#52514e");
-      text(`${style.name} alien`, 3.45, 11, "italic", "#8a8984");
-    }
   }
 
   /**
    * Play one trial's animation on `canvas`. Resolves when it has finished.
-   * opts.showLabels: draw object name / action / alien name at the top (off by default for studies).
    * opts.push: push style, "arms" (default) or "glide" (see buildTimeline).
    */
   function play(canvas, style, obj, opts = {}) {
@@ -713,8 +708,8 @@
       function tick(now) {
         if (t0 === null) t0 = now;
         const t = (now - t0) / 1000;
-        const [label, s] = stateAt(timeline, Math.min(t, total));
-        drawFrame(ctx, style, obj, label, s, !!opts.showLabels);
+        const [, s] = stateAt(timeline, Math.min(t, total));
+        drawFrame(ctx, style, obj, s);
         frames++;
         if (t < total) requestAnimationFrame(tick);
         else resolve({ duration_s: t, frames });

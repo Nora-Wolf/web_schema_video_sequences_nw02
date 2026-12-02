@@ -9,7 +9,6 @@
  *   ?PROLIFIC_PID=...  or  ?participant=...   participant ID, saved with the data
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
  *   ?alien=crimson     use one robe style for every trial
- *   ?labels=1          show object name / action / alien name above the animation (for piloting)
  *   ?push=glide        push style in "3. Push": arms (default, feet planted) or glide (alien slides along)
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
@@ -53,7 +52,7 @@ const CONFIG = {
   INSTRUCTIONS_HTML: `
     <h2>Instructions</h2>
     <p>You will watch {N} short animations of a cartoon alien interacting with an object.
-    Each animation lasts about 20 seconds. Please watch each one carefully.</p>
+    Please watch each one carefully.</p>
     <p>After each animation you will be asked a short question about it.</p>`,
 };
 
@@ -67,7 +66,6 @@ const participantId =
 const completionUrl = CONFIG.COMPLETION_URL.replaceAll("%SURVEY_CODE%", encodeURIComponent(surveyCode));
 const seed = params.has("seed") ? Number(params.get("seed")) : Math.floor(Math.random() * 2 ** 31);
 const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("alien") : null;
-const showLabels = params.get("labels") === "1";
 const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
 const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam);
@@ -97,7 +95,6 @@ class AlienAnimationPlugin {
       // index into `trials`; the spec itself isn't passed as a parameter because jsPsych would
       // evaluate the functions inside it (obj.outline) as dynamic parameters and break them
       trial_index: { type: jsPsychModule.ParameterType.INT, default: undefined },
-      show_labels: { type: jsPsychModule.ParameterType.BOOL, default: false },
     },
   };
 
@@ -109,7 +106,7 @@ class AlienAnimationPlugin {
     const { style, obj } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { showLabels: trial.show_labels, push: pushStyle }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, obj, { push: pushStyle }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
@@ -216,7 +213,7 @@ trials.forEach((spec, i) => {
     choices: ["Play"],
     data: { ...info, phase: "ready" },
   });
-  timeline.push({ type: AlienAnimationPlugin, trial_index: i, show_labels: showLabels, data: info });
+  timeline.push({ type: AlienAnimationPlugin, trial_index: i, data: info });
   timeline.push({
     type: jsPsychSurveyText,
     questions: [{ prompt: CONFIG.RESPONSE_PROMPT, rows: 4, columns: 60, required: true, name: "response" }],
