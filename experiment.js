@@ -88,12 +88,16 @@ jsPsych.data.addProperties({
 // =============================================================================
 // Custom plugin: plays one animation, ends when it has finished
 // =============================================================================
+// data columns for a trial's objects: toss_shape, toss_color, jump_shape, jump_color, ...
+const objectInfo = (objs) =>
+  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => [[`${a}_shape`, objs[a].name], [`${a}_color`, objs[a].color]]));
+
 class AlienAnimationPlugin {
   static info = {
     name: "alien-animation",
     parameters: {
       // index into `trials`; the spec itself isn't passed as a parameter because jsPsych would
-      // evaluate the functions inside it (obj.outline) as dynamic parameters and break them
+      // evaluate the functions inside it (objs.*.outline) as dynamic parameters and break them
       trial_index: { type: jsPsychModule.ParameterType.INT, default: undefined },
     },
   };
@@ -103,15 +107,14 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, obj } = trials[trial.trial_index];
+    const { style, objs } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { push: pushStyle }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, objs, { push: pushStyle }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
-        object_shape: obj.name,
-        object_color: obj.color,
+        ...objectInfo(objs),
         animation_duration_s: Math.round(duration_s * 1000) / 1000,
         animation_frames: frames,
         mean_fps: Math.round((frames / duration_s) * 10) / 10,
@@ -206,7 +209,7 @@ timeline.push({
 });
 
 trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, object_shape: spec.obj.name, object_color: spec.obj.color };
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, ...objectInfo(spec.objs) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<p>Animation ${i + 1} of ${CONFIG.N_TRIALS}</p>`,

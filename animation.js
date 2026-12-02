@@ -1,20 +1,23 @@
 /*
- * The alien vector puppet tosses, squashes, pushes and peels an object.
+ * The alien vector puppet tosses, squashes, pushes and peels -- a different object for each action:
+ * a triangle (toss), a square (jump & squash), a hexagon (push) and a circle (peel), each in its own
+ * random colour. Between actions the old object fades out and the next one fades in where it lay.
  *
  * CURRENT ORDER OF ACTIONS (keep this list in sync with the list returned by buildTimeline):
  *   1. Toss            - holds the object, winds up and throws it; it lands on the ground to the right
- *   2. Jump & squash   - jumps onto the object and squashes it flat
- *   3. Push            - hops down behind it, puts both hands on its side, pushes it back and forth (2x)
+ *   2. Jump & squash   - jumps onto the object, squashes it flat and hops down behind it
+ *   3. Push            - puts both hands on the object's side, pushes it back and forth (2x)
  *   4. Peel            - puts both hands on its side, lifts it, peels the whole skin (front face included)
  *                        off from left to right, and drops the skin on the ground
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
- *   ALIENS, OBJECT_SHAPES, OBJECT_COLORS
- *   makeObject(shape, color)            -> object for a trial
- *   randomTrials(n, seed, alienName)    -> [{style, obj}, ...]
- *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends
+ *   ALIENS, OBJECT_SHAPES, OBJECT_COLORS, ACTION_SHAPES, ACTIONS
+ *   makeObject(shape, color)            -> one object
+ *   makeObjectSet({toss, jump, push, peel} colours) -> {toss, jump, push, peel} objects for a trial
+ *   randomTrials(n, seed, alienName)    -> [{style, objs}, ...]
+ *   play(canvas, style, objs, opts)     -> Promise resolving to {duration_s, frames} when the animation ends
  */
 (function (global) {
   "use strict";
@@ -45,8 +48,19 @@
   const OBJECT_SHAPES = {
     square: { unit_xy: [[-0.5, 0], [0.5, 0], [0.5, 1], [-0.5, 1]], default_size: [0.7, 0.7] },
     triangle: { unit_xy: [[-0.5, 0], [0.5, 0], [0, 1]], default_size: [0.8, 0.7] },
+    hexagon: { unit_xy: [[-0.25, 0], [0.25, 0], [0.5, 0.5], [0.25, 1], [-0.25, 1], [-0.5, 0.5]], default_size: [0.8, 0.7] },
+    circle: {
+      unit_xy: Array.from({ length: 48 }, (_, i) => {
+        const th = -PI / 2 + (2 * PI * i) / 48;
+        return [0.5 * Math.cos(th), 0.5 + 0.5 * Math.sin(th)];
+      }),
+      default_size: [0.7, 0.7],
+    },
   };
   const OBJECT_COLORS = ["red", "blue", "green", "orange", "purple", "pink", "teal", "brown", "black", "white"];
+  // each action uses its own object
+  const ACTION_SHAPES = { toss: "triangle", jump: "square", push: "hexagon", peel: "circle" };
+  const ACTIONS = Object.keys(ACTION_SHAPES);
 
   function makeObject(shape, color, width, height) {
     const s = OBJECT_SHAPES[shape];
@@ -60,6 +74,11 @@
     };
     obj.outline = (x, bottom, h) => obj.unit_xy.map(([ux, uy]) => [x + ux * obj.width, bottom + uy * h]);
     return obj;
+  }
+
+  /** One object per action: colors = {toss, jump, push, peel} -> {toss: obj, jump: obj, ...}. */
+  function makeObjectSet(colors) {
+    return Object.fromEntries(ACTIONS.map((a) => [a, makeObject(ACTION_SHAPES[a], colors[a])]));
   }
 
   // ===========================================================================
@@ -425,80 +444,106 @@
 
   /**
    * List of [duration_s, action_label, state_fn(u in [0, 1]) -> state].
+   * objs: {toss, jump, push, peel}, one object per action (see makeObjectSet). Between actions the
+   * old object fades out and the next one fades in where it lay.
    * pushStyle: how the alien moves the object in "3. Push":
    *   "arms"  - (default) feet stay planted; the arms (and a little body rock) push the object
    *   "glide" - alien and object slide together, feet gliding along the ground
    */
-  function buildTimeline(obj, pushStyle = "arms") {
-    const h = obj.height;
-    const hs = h * SQUASH_RATIO;
+  function buildTimeline(objs, pushStyle = "arms") {
+    const T = objs.toss, Q = objs.jump, P = objs.push, L = objs.peel;
+    const ht = T.height;              // tossed triangle
+    const hs = Q.height * SQUASH_RATIO; // squashed square
+    const hp = P.height;              // pushed hexagon
+    const hl = L.height;              // peeled circle
     const toss = "1. Toss", jump = "2. Jump & squash", push = "3. Push", peel = "4. Peel";
     const pose = (fig_x, foot_y, crouch, arm, lean = 0, o = {}) => ({ fig_x, foot_y, crouch, arm, lean, ...o });
+    const ground = (o, oh) => ({ obj: o, obj_x: LAND_X, obj_bottom: 0, obj_h: oh });
+
+    // old object fades out, then the new one fades in; the alien stands (and steps from x0 to x1)
+    const SWAP_T = 0.8;
+    const swap = (A, ha, B, hb, x0, x1) => (u) => {
+      const first = u < 0.5;
+      const step = Math.sin(PI * clip((u - 0.25) / 0.5, 0, 1));
+      return pose(lerp(x0, x1, ease((u - 0.25) / 0.5)), 0, 0.12 * step * (x0 !== x1), 0.15, 0, {
+        ...(first ? ground(A, ha) : ground(B, hb)),
+        obj_alpha: first ? 1 - ease(u / 0.5) : ease((u - 0.5) / 0.5),
+      });
+    };
 
     // --- toss
-    const hold = () => pose(FIG_X, 0, 0, 1.3, 0, held(FIG_X, 0, 0, 1.3, h));
+    const heldT = (c, a) => ({ obj: T, ...held(FIG_X, 0, c, a, ht) });
+    const hold = () => pose(FIG_X, 0, 0, 1.3, 0, heldT(0, 1.3));
     const windup = (u) => {
       const c = lerp(0, 0.45, ease(u)), a = lerp(1.3, 0.8, ease(u));
-      return pose(FIG_X, 0, c, a, 0, held(FIG_X, 0, c, a, h));
+      return pose(FIG_X, 0, c, a, 0, heldT(c, a));
     };
     const throwFn = (u) => {
       const c = lerp(0.45, 0, ease(u)), a = lerp(0.8, 2.4, ease(u));
-      return pose(FIG_X, 0, c, a, 0, held(FIG_X, 0, c, a, h));
+      return pose(FIG_X, 0, c, a, 0, heldT(c, a));
     };
-    const release = held(FIG_X, 0, 0, 2.4, h);
+    const release = held(FIG_X, 0, 0, 2.4, ht);
     const flight_t = 1.0;
     const flight = (u) => {
       const [x, b] = ballistic([release.obj_x, release.obj_bottom], [LAND_X, 0], flight_t, u * flight_t);
-      return pose(FIG_X, 0, 0, lerp(2.4, 0.15, ease(u / 0.5)), 0, { obj_x: x, obj_bottom: b, obj_h: h, obj_z: TOSS_Z });
+      return pose(FIG_X, 0, 0, lerp(2.4, 0.15, ease(u / 0.5)), 0, { obj: T, obj_x: x, obj_bottom: b, obj_h: ht, obj_z: TOSS_Z });
     };
-    const rest = () => pose(FIG_X, 0, 0, 0.15, 0, { obj_x: LAND_X, obj_bottom: 0, obj_h: h });
+    const rest = () => pose(FIG_X, 0, 0, 0.15, 0, ground(T, ht));
 
-    // --- jump & squash
-    const onGround = (oh) => ({ obj_x: LAND_X, obj_bottom: 0, obj_h: oh });
+    // --- jump & squash (the square)
+    const hq = Q.height;
     const jump_t = 0.8;
-    const crouchDown = (u) => pose(FIG_X, 0, lerp(0, 0.7, ease(u)), lerp(0.15, -0.7, ease(u)), 0, onGround(h));
+    const crouchDown = (u) => pose(FIG_X, 0, lerp(0, 0.7, ease(u)), lerp(0.15, -0.7, ease(u)), 0, ground(Q, hq));
     const airborne = (u) => {
-      const [x, y] = ballistic([FIG_X, 0], [LAND_X, h], jump_t, u * jump_t);
+      const [x, y] = ballistic([FIG_X, 0], [LAND_X, hq], jump_t, u * jump_t);
       const c = u < 0.15 ? lerp(0.7, 0.2, u / 0.15) : 0.2 + 0.3 * Math.sin((PI * (u - 0.15)) / 0.85);
-      return pose(x, y, c, lerp(-0.7, 2.6, ease(u / 0.6)), 0, onGround(h));
+      return pose(x, y, c, lerp(-0.7, 2.6, ease(u / 0.6)), 0, ground(Q, hq));
     };
     const squash = (u) => {
-      const oh = lerp(h, hs, ease(u));
-      return pose(LAND_X, oh, lerp(0.2, 0.65, ease(u)), lerp(2.6, 1.4, ease(u)), 0, onGround(oh));
+      const oh = lerp(hq, hs, ease(u));
+      return pose(LAND_X, oh, lerp(0.2, 0.65, ease(u)), lerp(2.6, 1.4, ease(u)), 0, ground(Q, oh));
     };
-    const recover = (u) => pose(LAND_X, hs, lerp(0.65, 0, ease(u)), lerp(1.4, 0.2, ease(u)), 0, onGround(hs));
-    const stand = () => pose(LAND_X, hs, 0, 0.2, 0, onGround(hs));
+    const recover = (u) => pose(LAND_X, hs, lerp(0.65, 0, ease(u)), lerp(1.4, 0.2, ease(u)), 0, ground(Q, hs));
+    const stand = () => pose(LAND_X, hs, 0, 0.2, 0, ground(Q, hs));
 
-    // --- push back and forth
-    const [lean, offset] = pushPose(obj, hs);
-    const behind = LAND_X - offset;
-    const hop_t = 0.6;
+    // --- contact with an object's near side (used by push and peel)
     const C = PUSH_CROUCH, A = PUSH_ARM;
-    const hopDown = (u) => {
-      const [x, y] = ballistic([LAND_X, hs], [behind, 0], hop_t, u * hop_t);
-      return pose(x, y, 0.15 + 0.25 * Math.sin(PI * u), lerp(0.2, -0.5, ease(u)), 0, onGround(hs));
-    };
-    // palm targets on the object's near side (both hands), and the far arm that reaches them
-    const nearT = add([LAND_X, 0], sideContact(obj, hs, PUSH_NEAR_Y));
-    const farT = add([LAND_X, 0], sideContact(obj, hs, PUSH_FAR_Y));
     const farReach = (root, target) => {
       const v = sub(target, root);
       return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v) / (PALM / ARM), ARM) };
     };
-    const farStart = farReach(skeleton(behind, 0, C, A, lean).arms[0][0], farT);
-    // blend the far arm from its default (near arm + 0.15) to touching the object
-    const farBlend = (a, e) => ({ arm2: lerp(a + 0.15, farStart.arm2, e), len2: lerp(ARM, farStart.len2, e) });
-    const bend = (u) => {
-      const e = ease(u), a = lerp(-0.5, A, e);
-      return pose(behind, 0, lerp(0.15, C, e), a, lerp(0, lean, e), { ...onGround(hs), ...farBlend(a, e) });
+    const contact = (o, oh) => {
+      const [lean, offset] = pushPose(o, oh);
+      const behind = LAND_X - offset;
+      // palm targets on the object's near side (both hands), and the far arm that reaches them
+      const nearT = add([LAND_X, 0], sideContact(o, oh, PUSH_NEAR_Y));
+      const farT = add([LAND_X, 0], sideContact(o, oh, PUSH_FAR_Y));
+      const farStart = farReach(skeleton(behind, 0, C, A, lean).arms[0][0], farT);
+      // blend the far arm from its default (near arm + 0.15) to touching the object
+      const farBlend = (a, e) => ({ arm2: lerp(a + 0.15, farStart.arm2, e), len2: lerp(ARM, farStart.len2, e) });
+      const touching = () => pose(behind, 0, C, A, lean, { ...ground(o, oh), ...farStart });
+      return { lean, behind, nearT, farT, farStart, farBlend, touching };
     };
-    const touching = () => pose(behind, 0, C, A, lean, { ...onGround(hs), ...farStart });
-    const pushed = (dd) => ({ obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hs });
+
+    // --- push back and forth (the hexagon)
+    const cp = contact(P, hp);
+    const behind = cp.behind, lean = cp.lean;
+    const hop_t = 0.6;
+    // hop down off the squashed square, landing where the alien will push from
+    const hopDown = (u) => {
+      const [x, y] = ballistic([LAND_X, hs], [behind, 0], hop_t, u * hop_t);
+      return pose(x, y, 0.15 + 0.25 * Math.sin(PI * u), lerp(0.2, 0.15, ease(u)), 0, ground(Q, hs));
+    };
+    const bend = (u) => {
+      const e = ease(u), a = lerp(0.15, A, e);
+      return pose(behind, 0, lerp(0, C, e), a, lerp(0, lean, e), { ...ground(P, hp), ...cp.farBlend(a, e) });
+    };
+    const pushed = (dd) => ({ obj: P, obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hp });
     const plantedFeet = [[behind - 0.1, 0], [behind + 0.1, 0]];
     // "arms": feet planted, hips rock forward a little, torso lean + arm angle solved so the palms stay on the object's side
     const reachPose = (dd) => {
       const hipX = behind + 0.4 * dd;
-      const target = add(nearT, [dd, 0]);
+      const target = add(cp.nearT, [dd, 0]);
       const rootAt = (ln) => skeleton(hipX, 0, C, 0, ln).arms[0][0];
       let lo = 0, hi = 1.5; // the shoulder gets closer to the target as the torso leans further
       for (let i = 0; i < 40; i++) {
@@ -508,49 +553,51 @@
       }
       const ln = (lo + hi) / 2;
       const root = rootAt(ln), v = sub(target, root);
-      const far = farReach(root, add(farT, [dd, 0]));
+      const far = farReach(root, add(cp.farT, [dd, 0]));
       return pose(hipX, 0, C, Math.atan2(v[0], -v[1]), ln, { feet: plantedFeet, ...pushed(dd), ...far });
     };
     const slide = (d0, d1) => (u) => {
       const dd = lerp(d0, d1, ease(u));
       if (pushStyle === "arms") return reachPose(dd);
-      return pose(behind + dd, 0, C, A, lean, { ...pushed(dd), ...farStart });
+      return pose(behind + dd, 0, C, A, lean, { ...pushed(dd), ...cp.farStart });
     };
     const straighten = (u) => {
       const e = ease(u), a = lerp(A, 0.15, e);
-      return pose(behind, 0, lerp(C, 0, e), a, lerp(lean, 0, e), { ...onGround(hs), ...farBlend(a, 1 - e) });
+      return pose(behind, 0, lerp(C, 0, e), a, lerp(lean, 0, e), { ...ground(P, hp), ...cp.farBlend(a, 1 - e) });
     };
-    const done = () => pose(behind, 0, 0, 0.15, 0, onGround(hs));
+    const done = () => pose(behind, 0, 0, 0.15, 0, ground(P, hp));
 
-    // --- pick it up, then peel off the whole skin
+    // --- pick up the circle, then peel off the whole skin
+    const cl = contact(L, hl);
+    const bx = cl.behind;
     const HELD_Z = 3.55; // between the far arm (behind) and the near arm (in front)
     const heldAt = (c, a, ln = 0) => {
-      const hand = skeleton(behind, 0, c, a, ln).hand;
+      const hand = skeleton(bx, 0, c, a, ln).hand;
       return [hand[0] + 0.1, hand[1] - 0.12];
     };
     const bendDown = (u) => {
       const e = ease(u), a = lerp(0.15, A, e);
-      return pose(behind, 0, lerp(0, C, e), a, lerp(0, lean, e), { ...onGround(hs), ...farBlend(a, e) });
+      return pose(bx, 0, lerp(0, C, e), a, lerp(0, cl.lean, e), { ...ground(L, hl), ...cl.farBlend(a, e) });
     };
     // the object moves with the near palm; its grip slides from the side to the usual held position
-    const gripStart = sub([LAND_X, 0], nearT);
-    const nearPalm = (c, a, ln) => palmOf(skeleton(behind, 0, c, a, ln).arms[0]);
+    const gripStart = sub([LAND_X, 0], cl.nearT);
+    const nearPalm = (c, a, ln) => palmOf(skeleton(bx, 0, c, a, ln).arms[0]);
     const gripEnd = sub(heldAt(0, 1.3), nearPalm(0, 1.3, 0));
     const lift = (u) => {
       const e = ease(u);
-      const c = lerp(C, 0, e), a = lerp(A, 1.3, e), ln = lerp(lean, 0, e);
+      const c = lerp(C, 0, e), a = lerp(A, 1.3, e), ln = lerp(cl.lean, 0, e);
       const [x, b] = add(nearPalm(c, a, ln), lerpP(gripStart, gripEnd, ease(clip((u - 0.25) / 0.75, 0, 1))));
-      return pose(behind, 0, c, a, ln, { obj_x: x, obj_bottom: b, obj_h: hs, obj_z: HELD_Z, ...farBlend(a, 1 - e) });
+      return pose(bx, 0, c, a, ln, { obj: L, obj_x: x, obj_bottom: b, obj_h: hl, obj_z: HELD_Z, ...cl.farBlend(a, 1 - e) });
     };
-    const objStart = resampleClosed(obj.outline(0, 0, hs));
+    const objStart = resampleClosed(L.outline(0, 0, hl));
     const HOLD_A = 1.3;
     const base = heldAt(0, HOLD_A); // bottom-centre of the object in the near hand
     const LAYER = 0.04;             // thickness of the skin (the peeled object is this much smaller)
     const toCW = (loop) => shift([loop[0], ...loop.slice(1).reverse()], base);
     const outerCW = toCW(objStart);
-    const innerCW = toCW(resampleClosed(insetCCW(obj.outline(0, 0, hs), LAYER)));
-    const flesh = lighten(obj.color, 0.45);
-    const underside = darken(obj.color, 0.25);
+    const innerCW = toCW(resampleClosed(insetCCW(L.outline(0, 0, hl), LAYER)));
+    const flesh = lighten(L.color, 0.45);
+    const underside = darken(L.color, 0.25);
     const shapeOf = (z, pts, fill) => ({ z, pts, fill, stroke: INK, lw: 1.5, closed: true });
 
     // The whole skin (front face included) comes off as one sheet. A vertical peel line sweeps across
@@ -572,14 +619,14 @@
       };
     };
 
-    const farRoot = skeleton(behind, 0, 0, HOLD_A).arms[1][0];
+    const farRoot = skeleton(bx, 0, 0, HOLD_A).arms[1][0];
     const farArm = (target) => {
       const v = sub(target, farRoot);
       return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v) / (PALM / ARM), ARM) };
     };
     const FAR_REST = HOLD_A + 0.15;
     const peelStart = farArm(corner);
-    const held_ = (o) => pose(behind, 0, 0, HOLD_A, 0, { obj_z: HELD_Z, ...o });
+    const held_ = (o) => pose(bx, 0, 0, HOLD_A, 0, { obj: L, obj_z: HELD_Z, ...o });
 
     const reachPeel = (u) => {
       const e = ease(u);
@@ -588,7 +635,7 @@
     const peeling = (u) => {
       const { skin, flap, hand } = peelAt(ease(u));
       const extra = [];
-      if (skin.length > 2) extra.push(shapeOf(HELD_Z + 0.001, skin, obj.color));
+      if (skin.length > 2) extra.push(shapeOf(HELD_Z + 0.001, skin, L.color));
       if (flap.length > 2) extra.push(shapeOf(HELD_Z + 0.002, flap, underside));
       return held_({ obj_xy: innerCW, obj_fill: flesh, ...farArm(hand), extra });
     };
@@ -615,9 +662,13 @@
 
     return [
       [0.8, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
+      [SWAP_T, jump, swap(T, ht, Q, hq, FIG_X, FIG_X)],
       [0.45, jump, crouchDown], [jump_t, jump, airborne], [0.3, jump, squash], [0.5, jump, recover], [0.8, jump, stand],
-      [hop_t, push, hopDown], [0.5, push, bend], [0.3, push, touching], ...pushes, [0.5, push, straighten], [1.0, push, done],
-      [0.5, peel, bendDown], [0.3, peel, touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
+      [hop_t, jump, hopDown], [0.4, jump, () => pose(behind, 0, 0, 0.15, 0, ground(Q, hs))],
+      [SWAP_T, push, swap(Q, hs, P, hp, behind, behind)],
+      [0.5, push, bend], [0.3, push, cp.touching], ...pushes, [0.5, push, straighten], [1.0, push, done],
+      [SWAP_T, peel, swap(P, hp, L, hl, behind, bx)],
+      [0.5, peel, bendDown], [0.3, peel, cl.touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
       [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
     ];
   }
@@ -643,12 +694,12 @@
   const PT = 100 / 72;                              // points -> px at 100 dpi
 
   /** Every shape in the scene for a given state, sorted back-to-front. */
-  function sceneShapes(style, obj, s) {
+  function sceneShapes(style, s) {
     const skel = skeleton(s.fig_x, s.foot_y, s.crouch, s.arm, s.lean, s.feet, s.arm2, s.len2 ?? ARM);
     skel.antenna = s.antenna ?? 1.0;
     const shapes = alienShapes(skel, style);
-    const objPts = s.obj_xy || obj.outline(s.obj_x, s.obj_bottom, s.obj_h);
-    shapes.push({ z: s.obj_z ?? 2, pts: objPts, fill: s.obj_fill || obj.color, stroke: "black", lw: 1.5, closed: true });
+    const objPts = s.obj_xy || s.obj.outline(s.obj_x, s.obj_bottom, s.obj_h);
+    shapes.push({ z: s.obj_z ?? 2, pts: objPts, fill: s.obj_fill || s.obj.color, stroke: "black", lw: 1.5, closed: true, alpha: s.obj_alpha ?? 1 });
     if (s.extra) shapes.push(...s.extra);
     // stable sort keeps insertion order for equal z
     return shapes.sort((a, b) => a.z - b.z);
@@ -663,7 +714,7 @@
     return ctx;
   }
 
-  function drawFrame(ctx, style, obj, s) {
+  function drawFrame(ctx, style, s) {
     const X = (x) => (x - XLIM[0]) * PX_PER_UNIT;
     const Y = (y) => (YLIM[1] - y) * PX_PER_UNIT;
     ctx.fillStyle = "white";
@@ -679,7 +730,9 @@
 
     ctx.lineJoin = "round";
     ctx.lineCap = "round";
-    for (const sh of sceneShapes(style, obj, s)) {
+    for (const sh of sceneShapes(style, s)) {
+      if (sh.alpha === 0) continue;
+      ctx.globalAlpha = sh.alpha ?? 1;
       ctx.beginPath();
       sh.pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
       if (sh.closed) ctx.closePath();
@@ -693,15 +746,17 @@
         ctx.stroke();
       }
     }
+    ctx.globalAlpha = 1;
   }
 
   /**
    * Play one trial's animation on `canvas`. Resolves when it has finished.
+   * objs: one object per action, {toss, jump, push, peel} (see makeObjectSet).
    * opts.push: push style, "arms" (default) or "glide" (see buildTimeline).
    */
-  function play(canvas, style, obj, opts = {}) {
+  function play(canvas, style, objs, opts = {}) {
     const ctx = setupCanvas(canvas);
-    const timeline = buildTimeline(obj, opts.push);
+    const timeline = buildTimeline(objs, opts.push);
     const total = totalDuration(timeline);
     let frames = 0, t0 = null;
     return new Promise((resolve) => {
@@ -709,7 +764,7 @@
         if (t0 === null) t0 = now;
         const t = (now - t0) / 1000;
         const [, s] = stateAt(timeline, Math.min(t, total));
-        drawFrame(ctx, style, obj, s);
+        drawFrame(ctx, style, s);
         frames++;
         if (t < total) requestAnimationFrame(tick);
         else resolve({ duration_s: t, frames });
@@ -734,18 +789,21 @@
   function randomTrials(n, seed, alienName) {
     const rng = mulberry32(seed);
     const choice = (arr) => arr[Math.floor(rng() * arr.length)];
-    const shapes = Object.keys(OBJECT_SHAPES);
     const out = [];
     for (let i = 0; i < n; i++) {
       const style = alienName ? ALIENS_BY_NAME[alienName] : choice(ALIENS);
-      out.push({ style, obj: makeObject(choice(shapes), choice(OBJECT_COLORS)) });
+      // a different random colour for each action's object (no repeats within a trial)
+      const pool = [...OBJECT_COLORS];
+      const colors = {};
+      for (const a of ACTIONS) colors[a] = pool.splice(Math.floor(rng() * pool.length), 1)[0];
+      out.push({ style, objs: makeObjectSet(colors) });
     }
     return out;
   }
 
   global.AlienAnim = {
-    ALIENS, ALIENS_BY_NAME, OBJECT_SHAPES, OBJECT_COLORS,
-    makeObject, randomTrials, play, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
+    ALIENS, ALIENS_BY_NAME, OBJECT_SHAPES, OBJECT_COLORS, ACTION_SHAPES, ACTIONS,
+    makeObject, makeObjectSet, randomTrials, play, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
     setupCanvas, drawFrame,
   };
 })(typeof window !== "undefined" ? window : this);
