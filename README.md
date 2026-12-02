@@ -31,13 +31,9 @@ With no DataPipe ID set, the data downloads as a CSV at the end.
 ## Hosting (GitHub Pages)
 The study is live at **https://nora-wolf.github.io/schema_video_sequences_nw02/**.
 
-It's served from the public repo `Nora-Wolf/schema_video_sequences_nw02`, which contains only this
-`web/` folder. The main project repo stays private. To publish changes, commit them in the main repo
-as usual, then run this from the main repo:
-
-    git subtree push --prefix web public main
-
-(`public` is the git remote for the public repo. After a minute, GitHub Pages picks up the change.)
+It's served from the public repo `Nora-Wolf/schema_video_sequences_nw02`, which is this folder.
+To publish changes, commit them and run `git push` from this folder. After a minute, GitHub Pages
+picks up the change.
 
 ## Keeping it in sync with the Python script
 `animation.js` mirrors `simple_actions.py` function for function. If you change poses, timings or
