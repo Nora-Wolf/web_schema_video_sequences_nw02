@@ -21,17 +21,17 @@ With no DataPipe ID set, the data downloads as a CSV at the end.
    project. Paste its ID into `DATAPIPE_EXPERIMENT_ID` and enable data collection in DataPipe.
    Each participant's data then arrives in OSF as a CSV file.
 3. **Recruitment (SONA):** paste this into the study's **Study URL** field:
-   `https://nora-wolf.github.io/schema_video_sequences_nw02/index.html?survey_code=%SURVEY_CODE%`
+   `https://nora-wolf.github.io/web_schema_video_sequences_nw02/index.html?survey_code=%SURVEY_CODE%`
    SONA replaces `%SURVEY_CODE%` with each participant's unique code, which is saved as `participant_id`
    and `survey_code` in the data. To grant credit automatically, set `COMPLETION_URL` to SONA's
    client-side completion URL with `%SURVEY_CODE%` in place of `XXXX` (see the comment in `experiment.js`).
 4. **Recruitment (Prolific):** for Prolific, set `COMPLETION_URL` to your completion link. Then use this
-   study URL in Prolific: `https://nora-wolf.github.io/schema_video_sequences_nw02/index.html?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`
+   study URL in Prolific: `https://nora-wolf.github.io/web_schema_video_sequences_nw02/index.html?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`
 
 ## Hosting (GitHub Pages)
-The study is live at **https://nora-wolf.github.io/schema_video_sequences_nw02/**.
+The study is live at **https://nora-wolf.github.io/web_schema_video_sequences_nw02/**.
 
-It's served from the public repo `Nora-Wolf/schema_video_sequences_nw02`, which is this folder.
+It's served from the public repo `Nora-Wolf/web_schema_video_sequences_nw02`, which is this folder.
 To publish changes, commit them and run `git push` from this folder. After a minute, GitHub Pages
 picks up the change.
 
