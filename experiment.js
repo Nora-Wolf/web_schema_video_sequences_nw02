@@ -82,7 +82,9 @@ class AlienAnimationPlugin {
   static info = {
     name: "alien-animation",
     parameters: {
-      trial_spec: { type: jsPsychModule.ParameterType.OBJECT, default: undefined },
+      // index into `trials`; the spec itself isn't passed as a parameter because jsPsych would
+      // evaluate the functions inside it (obj.outline) as dynamic parameters and break them
+      trial_index: { type: jsPsychModule.ParameterType.INT, default: undefined },
       show_labels: { type: jsPsychModule.ParameterType.BOOL, default: false },
     },
   };
@@ -92,7 +94,7 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, obj } = trial.trial_spec;
+    const { style, obj } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
     AlienAnim.play(canvas, style, obj, { showLabels: trial.show_labels }).then(({ duration_s, frames }) => {
@@ -136,7 +138,7 @@ trials.forEach((spec, i) => {
     choices: ["Play"],
     data: { ...info, phase: "ready" },
   });
-  timeline.push({ type: AlienAnimationPlugin, trial_spec: spec, show_labels: showLabels, data: info });
+  timeline.push({ type: AlienAnimationPlugin, trial_index: i, show_labels: showLabels, data: info });
   timeline.push({
     type: jsPsychSurveyText,
     questions: [{ prompt: CONFIG.RESPONSE_PROMPT, rows: 4, columns: 60, required: true, name: "response" }],
