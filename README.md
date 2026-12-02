@@ -9,6 +9,7 @@ saved with the data, so any session can be replayed.
 | `index.html` | The page participants open |
 | `animation.js` | The puppet, objects and timeline, ported line by line from the Python script |
 | `experiment.js` | The study: consent, instructions, trials, saving data. **Edit the `CONFIG` block at the top.** |
+| `consent_done.html` | Page the Qualtrics consent form redirects to; it unlocks "I agree" in the study tab |
 
 ## Try it locally
 Open `index.html` in a browser. Useful URL parameters: `?labels=1` shows the action labels,
@@ -16,7 +17,13 @@ Open `index.html` in a browser. Useful URL parameters: `?labels=1` shows the act
 With no DataPipe ID set, the data downloads as a CSV at the end.
 
 ## Before you collect data
-1. Replace `CONSENT_HTML` with your IRB-approved text and `RESPONSE_PROMPT` with your real question.
+1. Replace `RESPONSE_PROMPT` with your real question.
+   **Consent** is given on the Qualtrics form in `QUALTRICS_CONSENT_URL`, which opens in a new tab with
+   `?survey_code=<participant id>`. In Qualtrics: (a) Survey Flow → add an Embedded Data field `survey_code`
+   at the top, with its value left blank; (b) End of Survey → Redirect to a URL:
+   `https://nora-wolf.github.io/web_schema_video_sequences_nw02/consent_done.html?pid=${e://Field/survey_code}&rid=${e://Field/ResponseID}`.
+   "I agree" in the study unlocks only after that page loads. If it doesn't unlock, participants can type the
+   6-character code shown on `consent_done.html`.
 2. **Data storage:** create a free [DataPipe](https://pipe.jspsych.org) experiment linked to an OSF
    project. Paste its ID into `DATAPIPE_EXPERIMENT_ID` and enable data collection in DataPipe.
    Each participant's data then arrives in OSF as a CSV file.

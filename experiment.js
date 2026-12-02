@@ -21,7 +21,7 @@ const CONFIG = {
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
-  DATAPIPE_EXPERIMENT_ID: "",
+  DATAPIPE_EXPERIMENT_ID: "eYEAkMxKoK37",
 
   // Where to send participants when they finish. Any %SURVEY_CODE% in it is replaced with the participant's
   // SONA survey code, so SONA can grant credit automatically. For SONA, copy the "client-side completion URL"
@@ -29,16 +29,25 @@ const CONFIG = {
   //   "https://<school>.sona-systems.com/webstudy_credit.aspx?experiment_id=123&credit_token=abc&survey_code=%SURVEY_CODE%"
   // For Prolific: "https://app.prolific.com/submissions/complete?cc=XXXX".
   // Leave it empty to just show a thank-you message.
-  COMPLETION_URL: "",
+  COMPLETION_URL: "https://ucdavis.sona-systems.com/webstudy_credit.aspx?experiment_id=4056&credit_token=62cd1cae424b44d4b6840975cc69b4b0&survey_code=%SURVEY_CODE%",
 
   // PLACEHOLDER: the question asked after every animation. Replace it once the design is decided.
   RESPONSE_PROMPT: "In your own words, describe what happened in the animation.",
 
+  // Consent is given on a Qualtrics form that opens in a new tab. The participant ID is added to the link
+  // as ?survey_code=..., so in Qualtrics add an Embedded Data field named survey_code at the TOP of the
+  // Survey Flow (value left blank). The form's End of Survey must redirect to
+  //   https://nora-wolf.github.io/web_schema_video_sequences_nw02/consent_done.html?pid=${e://Field/survey_code}&rid=${e://Field/ResponseID}
+  // That page tells this tab the form was submitted; only then does the "I agree" button work.
+  // It also shows a short code that can be typed in here if the tabs cannot talk to each other.
+  QUALTRICS_CONSENT_URL: "https://ucdavis.co1.qualtrics.com/jfe/form/SV_515TG8x1reKH16S",
+  CONSENT_CODE_SALT: "alien-consent", // must match consent_done.html
+
+  // Short description of today's study, shown above the consent-form link.
   CONSENT_HTML: `
     <h2>Consent to participate</h2>
-    <p>PLACEHOLDER: replace this with your IRB-approved consent text (study purpose, procedures,
-    duration, risks, compensation, confidentiality, voluntary participation and contact information).</p>
-    <p>By clicking "I agree" you confirm that you are at least 18 years old and agree to take part.</p>`,
+    <p>In this study you will watch short animations of a cartoon alien interacting with an object and
+    answer a question after each one.</p>`,
 
   INSTRUCTIONS_HTML: `
     <h2>Instructions</h2>
@@ -116,11 +125,77 @@ class AlienAnimationPlugin {
 // =============================================================================
 const timeline = [];
 
+// ---- consent (Qualtrics form in a new tab; see CONFIG.QUALTRICS_CONSENT_URL) ----
+// consent_done.html (the form's redirect target, same site) stores a flag in localStorage under
+// consentKey. This page polls for it and unlocks "I agree". Fallback: the code shown on that page,
+// which is the first 6 hex digits of SHA-256("<participant id>|<salt>").
+const consentKey = `consent_done_${participantId}`;
+const consentUrl = `${CONFIG.QUALTRICS_CONSENT_URL}?survey_code=${encodeURIComponent(participantId)}`;
+const readConsentFlag = () => {
+  try { return JSON.parse(localStorage.getItem(consentKey)); } catch (e) { return null; }
+};
+const consentCode = async () => {
+  const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${participantId}|${CONFIG.CONSENT_CODE_SALT}`));
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 6).toUpperCase();
+};
+let consentOpenedAt = null;
+let consentSignal = null; // "page" (flag from consent_done.html) or "code" (typed in)
+
 timeline.push({
   type: jsPsychHtmlButtonResponse,
-  stimulus: `<div class="study-text">${CONFIG.CONSENT_HTML}</div>`,
-  choices: ["I agree"],
+  stimulus: `<div class="study-text">${CONFIG.CONSENT_HTML}
+    <ol>
+      <li>Open the consent form. It opens in a new tab.<br>
+        <a class="jspsych-btn" id="consent-open" href="${consentUrl}" target="_blank" rel="noopener"
+          style="display:inline-block;text-decoration:none;margin-top:6px">Open the consent form</a></li>
+      <li>Read the consent form, complete it and submit it. At the end it says that your consent has been recorded.</li>
+      <li>Come back to this tab and click the button below.</li>
+    </ol>
+    <p id="consent-wait"><i>The button below works once the consent form has been submitted.</i></p>
+    <p id="consent-code-box" hidden>Submitted the form but the button is still grey? Type the code shown at the
+      end of the consent form: <input id="consent-code" size="8" maxlength="6" autocomplete="off"></p></div>`,
+  choices: ["I completed the consent form and agree to take part"],
   data: { phase: "consent" },
+  on_load: () => {
+    // jsPsych 7 listens for clicks on a wrapper div around the button, so lock that too (jsPsych 8 has none)
+    const btn = document.querySelector("#jspsych-html-button-response-btngroup button");
+    const wrapper = document.getElementById("jspsych-html-button-response-button-0") || btn;
+    const wait = document.getElementById("consent-wait");
+    btn.disabled = true;
+    wrapper.style.pointerEvents = "none";
+    let timer = null;
+    const unlock = (how) => {
+      if (consentSignal) return;
+      consentSignal = how;
+      btn.disabled = false;
+      wrapper.style.pointerEvents = "";
+      wait.innerHTML = "<b>Thank you, we received your consent form. Please click the button below.</b>";
+      document.getElementById("consent-code-box").hidden = true;
+      clearInterval(timer);
+      window.removeEventListener("storage", onStorage);
+    };
+    const check = () => { if (readConsentFlag()) unlock("page"); };
+    const onStorage = (ev) => { if (ev.key === consentKey) check(); };
+    window.addEventListener("storage", onStorage);
+    timer = setInterval(check, 1000);
+    check(); // already submitted (e.g. this page was reloaded)
+    document.getElementById("consent-open").addEventListener("click", () => {
+      consentOpenedAt = consentOpenedAt || Date.now();
+      if (consentSignal) return;
+      wait.innerHTML = "<i>Waiting for the consent form to be submitted&hellip;</i>";
+      setTimeout(() => { if (!consentSignal) document.getElementById("consent-code-box").hidden = false; }, 30000);
+    });
+    document.getElementById("consent-code").addEventListener("input", async (ev) => {
+      if (ev.target.value.trim().toUpperCase() === (await consentCode())) unlock("code");
+    });
+  },
+  on_finish: (d) => {
+    const flag = readConsentFlag();
+    d.consent_form_opened = consentOpenedAt !== null;
+    d.consent_form_ms = consentOpenedAt ? Date.now() - consentOpenedAt : null;
+    d.consent_signal = consentSignal;
+    d.qualtrics_response_id = flag ? flag.rid : null;
+  },
 });
 
 timeline.push({

@@ -1,0 +1,42 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Consent recorded</title>
+  <style>
+    body { background: #fff; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+    .page { max-width: 640px; margin: 10vh auto; padding: 0 16px; font-size: 18px; line-height: 1.5; }
+    .note { color: #555; font-size: 16px; }
+  </style>
+</head>
+<body>
+  <!-- End-of-survey redirect target of the Qualtrics consent form:
+       consent_done.html?pid=${e://Field/survey_code}&rid=${e://Field/ResponseID}
+       Tells the study tab (same site, same browser) that the form was submitted, via localStorage.
+       The key and salt must match experiment.js. -->
+  <div class="page">
+    <p><b>Thank you, your consent has been recorded.</b></p>
+    <p>Please close this tab and return to the study tab to continue.</p>
+    <p class="note" id="code-line" hidden>If the study still asks for it, your code is <b id="code"></b>.</p>
+  </div>
+  <script>
+    (async () => {
+      const SALT = "alien-consent"; // CONFIG.CONSENT_CODE_SALT in experiment.js
+      const q = new URLSearchParams(location.search);
+      const pid = q.get("pid") || "";
+      try {
+        localStorage.setItem("consent_done_" + pid,
+          JSON.stringify({ rid: q.get("rid") || null, t: new Date().toISOString() }));
+      } catch (e) { /* storage blocked: the code below is the fallback */ }
+      if (window.crypto && crypto.subtle) {
+        const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(`${pid}|${SALT}`));
+        document.getElementById("code").textContent =
+          [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 6).toUpperCase();
+        document.getElementById("code-line").hidden = false;
+      }
+    })();
+  </script>
+</body>
+</html>
