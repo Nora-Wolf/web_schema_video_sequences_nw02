@@ -1,9 +1,7 @@
 /*
- * Browser port of simple_actions.py: the alien vector puppet tosses, squashes, pushes and wraps an object.
+ * The alien vector puppet tosses, squashes, pushes, peels and squeezes an object.
  *
- * The geometry, poses and timings are a line-by-line port of the Python (same names where possible),
- * so a change in one can be copied to the other. Every frame is a list of filled outlines sorted by
- * z-order (matplotlib's zorder), drawn on a <canvas>.
+ * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
  *   ALIENS, OBJECT_SHAPES, OBJECT_COLORS
@@ -65,15 +63,14 @@
   const LAND_X = 1.9;
   const PUSH_DIST = 0.6;
   const PUSH_REPS = 2;
-  const STRIP_LEN = 0.9;
-  const STRIP_W = 0.1;
-  const ANTENNA_GROWTH = 2.6;
+  // per push style: how far the object moves each way, and how long each one-way push takes (s)
+  const PUSH_STYLE = { glide: { dist: PUSH_DIST, dur: 0.7 }, arms: { dist: 0.35, dur: 0.7 } };
   const GRAVITY = 9.8;
   const INK = "#1a1a1a";
   const GROUND = "#d9d7d0";
 
   const THIGH = 0.5, SHIN = 0.5;
-  const TORSO = 0.8, ARM = 0.7, NECK = 0.06, HEAD_R = 0.2;
+  const TORSO = 0.8, ARM = 0.8, NECK = 0.06, HEAD_R = 0.2;
   const ARM_DROP = 0.13;
 
   // ===========================================================================
@@ -89,16 +86,18 @@
     return add(add(hip, mul(d_vec, a / d)), mul(perp, h));
   }
 
-  function skeleton(x, foot_y, crouch, arm, lean = 0) {
+  /** `feet` (optional) overrides the two foot positions (e.g. feet planted while the body moves); default is x -/+ 0.1. */
+  /** `arm2` / `len2` (optional) override the far arm's angle and length (default arm + 0.15, full length). */
+  function skeleton(x, foot_y, crouch, arm, lean = 0, feet = null, arm2 = null, len2 = ARM) {
     const hip = [x, foot_y + (THIGH + SHIN) * (1 - 0.5 * crouch)];
-    const legs = [-0.1, 0.1].map((dx) => {
-      const foot = [x + dx, foot_y];
+    const legs = [-0.1, 0.1].map((dx, i) => {
+      const foot = feet ? feet[i] : [x + dx, foot_y];
       return [hip, kneePosition(hip, foot), foot];
     });
     const up = [Math.sin(lean), Math.cos(lean)];
     const shoulder = add(hip, mul(up, TORSO));
     const arm_root = sub(shoulder, mul(up, ARM_DROP));
-    const arms = [arm, arm + 0.15].map((a) => [arm_root, add(arm_root, mul([Math.sin(a), -Math.cos(a)], ARM))]);
+    const arms = [[arm, ARM], [arm2 ?? arm + 0.15, len2]].map(([a, len]) => [arm_root, add(arm_root, mul([Math.sin(a), -Math.cos(a)], len))]);
     const head = add(shoulder, mul(up, NECK + HEAD_R));
     return { hip, shoulder, head, legs, arms, lean, hand: arms[0][1] };
   }
@@ -111,21 +110,21 @@
 
   function robeStyle(name, robe, robe_back, trim, accent, o = {}) {
     return Object.assign(
-      { name, robe, robe_back, trim, accent, stripe: "center", collar: "round", belt: true,
-        hem_band: false, hood: false, flare: 0.33, length: 0.72 },
+      { name, robe, robe_back, trim, accent, collar: "round",
+        flare: 0.33, length: 0.72 },
       o
     );
   }
 
   const ALIENS = [
     robeStyle("classic", "#efe7d2", "#d9cfb5", "#3f5f7a", "#c9962b"),
-    robeStyle("crimson", "#b8433a", "#963630", "#d9a84a", "#2f8a5f", { stripe: "sash", collar: "pointed", hem_band: true }),
-    robeStyle("forest", "#6f9a63", "#57804e", "#6b4a2b", "#e0a030", { stripe: "none", hood: true, flare: 0.4 }),
-    robeStyle("midnight", "#34406b", "#27305a", "#c8ccd6", "#e6c35a", { hem_band: true, flare: 0.28, length: 0.8 }),
-    robeStyle("lavender", "#bba6d8", "#9d89bc", "#5b3f7a", "#e07aa0", { stripe: "none", collar: "pointed", belt: false, hem_band: true, flare: 0.38 }),
-    robeStyle("sunset", "#e58f45", "#c7773a", "#2f7f7f", "#f4ead0", { stripe: "sash", hood: true }),
-    robeStyle("monk", "#8a6a48", "#6f5438", "#d8c49a", "#a8c0d0", { stripe: "none", hood: true, length: 0.82, flare: 0.36 }),
-    robeStyle("mint", "#bfe3d0", "#a0c9b4", "#c0504d", "#3f5f7a", { collar: "pointed", belt: false, flare: 0.3, length: 0.62 }),
+    robeStyle("crimson", "#b8433a", "#963630", "#d9a84a", "#2f8a5f", { collar: "pointed" }),
+    robeStyle("forest", "#6f9a63", "#57804e", "#6b4a2b", "#e0a030", { flare: 0.4 }),
+    robeStyle("midnight", "#34406b", "#27305a", "#c8ccd6", "#e6c35a", { flare: 0.28, length: 0.8 }),
+    robeStyle("lavender", "#bba6d8", "#9d89bc", "#5b3f7a", "#e07aa0", { collar: "pointed", flare: 0.38 }),
+    robeStyle("sunset", "#e58f45", "#c7773a", "#2f7f7f", "#f4ead0"),
+    robeStyle("monk", "#8a6a48", "#6f5438", "#d8c49a", "#a8c0d0", { length: 0.82, flare: 0.36 }),
+    robeStyle("mint", "#bfe3d0", "#a0c9b4", "#c0504d", "#3f5f7a", { collar: "pointed", flare: 0.3, length: 0.62 }),
   ];
   const ALIENS_BY_NAME = Object.fromEntries(ALIENS.map((a) => [a.name, a]));
 
@@ -168,7 +167,7 @@
     return pts;
   }
 
-  /** Outline of a stroke along `pts` whose width tapers from w0 to w1 (numpy.gradient tangents). */
+  /** Outline of a stroke along `pts` whose width tapers from w0 to w1 (central-difference tangents). */
   function ribbon(pts, w0, w1) {
     const n = pts.length;
     const widths = linspace(w0, w1, n);
@@ -208,7 +207,6 @@
 
   /**
    * All shapes of the alien for one pose, as {z, pts, fill, stroke, lw, closed}.
-   * z-orders match the Python AlienPuppet.
    */
   function alienShapes(skel, st) {
     const shapes = [];
@@ -254,30 +252,20 @@
     const d = sub(cover, tr), p = sub(br, tr);
     const front = d[0] * p[1] - d[1] * p[0] > 0 ? [tr, br, cover] : [tr, cover];
     part(3.2, [tl, ...front, hr, hc, hl, bl], st.robe);
-    if (st.stripe === "center")
-      part(3.21, [add(S, tilt([-0.035, 0])), add(S, tilt([0.035, 0])), add(hem, [0.06, -0.025]), add(hem, [-0.06, -0.025])], st.trim);
-    if (st.belt)
-      part(3.22, [add(bl, tilt([0, 0.035])), add(br, tilt([0, 0.035])), add(br, tilt([0.01, -0.035])), add(bl, tilt([-0.01, -0.035]))], st.trim);
-    if (st.stripe === "sash")
-      part(3.21, [add(S, tilt([0.02, 0.03])), add(S, tilt([0.12, 0])), add(B, tilt([-0.07, -0.05])), add(B, tilt([-0.19, 0.03]))], st.trim);
-    if (st.hem_band) {
-      const band = 0.07;
-      const up = (p, q) => add(p, mul(sub(q, p), Math.min(band / Math.max(q[1] - p[1], 1e-6), 1)));
-      part(3.215, [hl, hc, hr, up(hr, front[front.length - 1]), add(hc, [0, band]), up(hl, bl)], st.trim);
-    }
+    // band along the hem
+    const band = 0.07;
+    const up = (p, q) => add(p, mul(sub(q, p), Math.min(band / Math.max(q[1] - p[1], 1e-6), 1)));
+    part(3.215, [hl, hc, hr, up(hr, front[front.length - 1]), add(hc, [0, band]), up(hl, bl)], st.trim);
     if (st.collar === "pointed") {
       part(3.3, shift(tilt([[-0.19, 0.06], [0.19, 0.06], [0.17, 0], [0.03, -0.14], [-0.15, 0]]), S), st.trim);
-      part(3.31, shift(tilt(ellipse([0.03, -0.075], 0.03, 0.03)), S), st.accent);
     } else {
       part(3.3, shift(tilt(ellipse([0, 0.02], 0.19, 0.075)), S), st.trim);
-      part(3.31, shift(tilt(ellipse([0.03, -0.035], 0.03, 0.03)), S), st.accent);
     }
 
     // head
     const hcen = add(S, tilt([0.02, 0.05 + HEAD_H]));
     const headTilt = (v) => shift(rotate(v, -0.5 * L), hcen);
     part(3.5, headTilt(HEAD_XY), YELLOW);
-    if (st.hood) part(3.28, headTilt(ellipse([-0.1, -0.12], 0.22, 0.21)), st.robe_back);
     const ant = antennaPts(skel.antenna ?? 1.0);
     part(3.4, headTilt(ribbon(ant, 0.09, 0.045)), YELLOW);
     part(3.41, headTilt(ellipse(ant[ant.length - 1], 0.032, 0.032)), YELLOW);
@@ -319,7 +307,7 @@
   }
 
   function interp(t, s, v) {
-    // numpy.interp for increasing s
+    // linear interpolation of v at positions t, for increasing s
     let j = 0;
     return t.map((ti) => {
       while (j < s.length - 2 && s[j + 1] < ti) j++;
@@ -359,21 +347,41 @@
     return X.map((x, i) => [x, Y[i]]);
   }
 
-  const SCARF_N = 40;
-  const SCARF_PTS = resamplePath(
-    smooth([[-0.17, 0.1], [-0.05, 0.05], [0.08, 0.05], [0.17, 0.07], [0.2, 0.0], [0.16, -0.14], [0.19, -0.3]]),
-    SCARF_N
-  );
-
-  function stripPts(centre) {
-    return linspace(-STRIP_LEN / 2, STRIP_LEN / 2, SCARF_N).map((dx) => [centre[0] + dx, centre[1]]);
+  /** A lighter tint of a CSS colour (mix with white by f), for the inside of a peeled object. */
+  function lighten(color, f) {
+    try {
+      const c = document.createElement("canvas").getContext("2d");
+      c.fillStyle = color;
+      const hex = c.fillStyle;
+      if (hex[0] !== "#") return color;
+      const v = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+      return `rgb(${v.map((x) => Math.round(x + (255 - x) * f)).join(",")})`;
+    } catch (e) {
+      return color;
+    }
   }
+
+  /** Move each edge of a counter-clockwise polygon (its corner points) inwards by d, mitred at the corners. */
+  function insetCCW(loop, d) {
+    const n = loop.length;
+    const inward = (a, b) => { const t = sub(b, a), L = norm(t); return [-t[1] / L, t[0] / L]; };
+    return loop.map((p, i) => {
+      const n1 = inward(loop[(i - 1 + n) % n], p), n2 = inward(p, loop[(i + 1) % n]);
+      const m = add(n1, n2), L = norm(m);
+      if (L < 1e-9) return add(p, mul(n1, d));
+      const dir = mul(m, 1 / L);
+      return add(p, mul(dir, d / (dir[0] * n1[0] + dir[1] * n1[1])));
+    });
+  }
+
+  const LIQUID = "#7cc7e8";
 
   const PUSH_CROUCH = 1.0, PUSH_ARM = 0.25;
 
   function pushPose(obj, obj_h) {
     const xf = -0.18;
-    const target = [xf * obj.width, topAt(obj, xf) * obj_h + 0.07];
+    // the drawn palm's lowest point sits ~0.02 above the skeleton hand, so aim just below the top
+    const target = [xf * obj.width, topAt(obj, xf) * obj_h - 0.01];
     const hand = (lean) => skeleton(0, 0, PUSH_CROUCH, PUSH_ARM, lean).hand;
     let lo = 0, hi = 1.3;
     for (let i = 0; i < 40; i++) {
@@ -385,11 +393,16 @@
     return [lean, hand(lean)[0] - target[0]];
   }
 
-  /** List of [duration_s, action_label, state_fn(u in [0, 1]) -> state]. */
-  function buildTimeline(obj) {
+  /**
+   * List of [duration_s, action_label, state_fn(u in [0, 1]) -> state].
+   * pushStyle: how the alien moves the object in "3. Push":
+   *   "arms"  - (default) feet stay planted; the arms (and a little body rock) push the object
+   *   "glide" - alien and object slide together, feet gliding along the ground
+   */
+  function buildTimeline(obj, pushStyle = "arms") {
     const h = obj.height;
     const hs = h * SQUASH_RATIO;
-    const toss = "1. Toss", jump = "2. Jump & squash", push = "3. Push", wrap = "4. Wrap & grow";
+    const toss = "1. Toss", jump = "2. Jump & squash", push = "3. Push", peel = "4. Peel", squeeze = "5. Squeeze";
     const pose = (fig_x, foot_y, crouch, arm, lean = 0, o = {}) => ({ fig_x, foot_y, crouch, arm, lean, ...o });
 
     // --- toss
@@ -439,9 +452,28 @@
       const e = ease(u);
       return pose(behind, 0, lerp(0.15, C, e), lerp(-0.5, A, e), lerp(0, lean, e), onGround(hs));
     };
+    const pushed = (dd) => ({ obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hs });
+    const plantedFeet = [[behind - 0.1, 0], [behind + 0.1, 0]];
+    // "arms": feet planted, hips rock forward a little, torso lean + arm angle solved so the hand stays on the object
+    const handStart = skeleton(behind, 0, C, A, lean).hand;
+    const reachPose = (dd) => {
+      const hipX = behind + 0.4 * dd;
+      const target = add(handStart, [dd, 0]);
+      const rootAt = (ln) => skeleton(hipX, 0, C, 0, ln).arms[0][0];
+      let lo = 0, hi = 1.5; // the shoulder gets closer to the target as the torso leans further
+      for (let i = 0; i < 40; i++) {
+        const mid = (lo + hi) / 2;
+        if (norm(sub(target, rootAt(mid))) > ARM) lo = mid;
+        else hi = mid;
+      }
+      const ln = (lo + hi) / 2;
+      const v = sub(target, rootAt(ln));
+      return pose(hipX, 0, C, Math.atan2(v[0], -v[1]), ln, { feet: plantedFeet, ...pushed(dd) });
+    };
     const slide = (d0, d1) => (u) => {
       const dd = lerp(d0, d1, ease(u));
-      return pose(behind + dd, 0, C, A, lean, { obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hs });
+      if (pushStyle === "arms") return reachPose(dd);
+      return pose(behind + dd, 0, C, A, lean, pushed(dd));
     };
     const straighten = (u) => {
       const e = ease(u);
@@ -449,13 +481,12 @@
     };
     const done = () => pose(behind, 0, 0, 0.15, 0, onGround(hs));
 
-    // --- wrap it round the neck, then grow the tentacle
-    const SCARF_Z = 3.55;
+    // --- pick it up, then peel off the outer layer
+    const HELD_Z = 3.55; // between the far arm (behind) and the near arm (in front)
     const heldAt = (c, a, ln = 0) => {
       const hand = skeleton(behind, 0, c, a, ln).hand;
       return [hand[0] + 0.1, hand[1] - 0.12];
     };
-    const scarf = (line) => ribbon(line, STRIP_W, STRIP_W);
     const bendDown = (u) => {
       const e = ease(u);
       return pose(behind, 0, lerp(0, C, e), lerp(0.15, A, e), lerp(0, lean, e), onGround(hs));
@@ -464,46 +495,121 @@
       const e = ease(u);
       const c = lerp(C, 0, e), a = lerp(A, 1.3, e), ln = lerp(lean, 0, e);
       const [x, b] = lerpP([LAND_X, 0], heldAt(c, a, ln), e);
-      return pose(behind, 0, c, a, ln, { obj_x: x, obj_bottom: b, obj_h: hs });
+      return pose(behind, 0, c, a, ln, { obj_x: x, obj_bottom: b, obj_h: hs, obj_z: HELD_Z });
     };
     const objStart = resampleClosed(obj.outline(0, 0, hs));
-    const stripStart = resampleClosed(scarf(stripPts([0, hs / 2])));
-    const stretch = (u) => {
+    const HOLD_A = 1.3;
+    const base = heldAt(0, HOLD_A); // bottom-centre of the object in the near hand
+    const LAYER = 0.04;             // thickness of the peel
+    // clockwise from the top-left corner, so the peel runs along the top first
+    const toCW = (loop) => shift([loop[0], ...loop.slice(1).reverse()], base);
+    const outerCW = toCW(objStart);
+    const innerCW = toCW(resampleClosed(insetCCW(obj.outline(0, 0, hs), LAYER)));
+    const midCW = outerCW.map((p, i) => lerpP(p, innerCW[i], 0.5));
+    const N = outerCW.length;
+    const perimeter = cumlen([...midCW, midCW[0]])[N];
+    const flesh = lighten(obj.color, 0.45);
+    const shapeOf = (z, pts, fill) => ({ z, pts, fill, stroke: INK, lw: 1.5, closed: true });
+
+    const farRoot = skeleton(behind, 0, 0, HOLD_A).arms[1][0];
+    const farArm = (target) => {
+      const v = sub(target, farRoot);
+      return { arm2: Math.atan2(v[0], -v[1]), len2: Math.min(norm(v), ARM) };
+    };
+    const FAR_REST = HOLD_A + 0.15;
+    const peelStart = farArm(midCW[0]);
+    const PULL_A = 2.3; // far arm raised up and forward, holding the end of the peel
+    const pullHand = (e) => {
+      const a = lerp(peelStart.arm2, PULL_A, e), len = lerp(peelStart.len2, ARM, e);
+      return add(farRoot, mul([Math.sin(a), -Math.cos(a)], len));
+    };
+    // centre line of the peeled strip: from where it is still attached, up to the hand, the rest hanging down
+    const peelLine = (k, hand, L) => {
+      const A = midCW[k % N];
+      const extra = L - norm(sub(hand, A));
+      const pts = [A, hand];
+      if (extra > 0.01) pts.push(add(hand, [0.03, -0.5 * extra]), add(hand, [0, -extra]));
+      return resamplePath(pts, 40);
+    };
+    const strip = (line) => shapeOf(HELD_Z + 0.002, ribbon(line, LAYER, LAYER), obj.color);
+    const held_ = (o) => pose(behind, 0, 0, HOLD_A, 0, { obj_z: HELD_Z, ...o });
+
+    const reachPeel = (u) => {
       const e = ease(u);
-      const a = lerp(1.3, 1.5, e);
-      return pose(behind, 0, 0, a, 0, { obj_xy: shift(lerpPts(objStart, stripStart, e), heldAt(0, a)), obj_z: SCARF_Z });
+      return held_({ obj_xy: outerCW, arm2: lerp(FAR_REST, peelStart.arm2, e), len2: lerp(ARM, peelStart.len2, e) });
     };
-    const S = skeleton(behind, 0, 0, 0).shoulder;
-    const neckFront = add(S, [0.05, 0.07]);
-    const raiseUp = (u) => {
+    const peeling = (u) => {
       const e = ease(u);
-      const a = lerp(1.5, 1.9, e);
-      const centre = lerpP(add(heldAt(0, a), [0, hs / 2]), neckFront, e);
-      return pose(behind, 0, 0, a, 0, { obj_xy: scarf(stripPts(centre)), obj_z: SCARF_Z });
+      const k = Math.min(Math.floor(u * N), N - 1);
+      const hand = pullHand(e);
+      const ring = [...outerCW.slice(k), outerCW[0], innerCW[0], ...innerCW.slice(k).reverse()];
+      const extra = [shapeOf(HELD_Z + 0.001, ring, obj.color)];
+      if (u * perimeter > 0.03) extra.push(strip(peelLine(k, hand, u * perimeter)));
+      return held_({ obj_xy: innerCW, obj_fill: flesh, ...farArm(hand), extra });
     };
-    const wrappedLine = shift(SCARF_PTS, S);
-    const wind = (u) => {
+    const releasedLine = peelLine(N - 1, pullHand(1), perimeter);
+    const pileLine = linspace(-0.22, 0.22, 40).map((x, i) => [base[0] + 0.05 + x, 0.03 + 0.07 * Math.abs(Math.sin((5 * PI * i) / 39))]);
+    const pile = strip(pileLine);
+    const dropPeel = (u) => {
       const e = ease(u);
-      const line = lerpPts(stripPts(neckFront), wrappedLine, e);
-      return pose(behind, 0, 0, lerp(1.9, 1.6, e), 0, { obj_xy: scarf(line), obj_z: SCARF_Z });
+      const line = lerpPts(releasedLine, pileLine, u * u);
+      return held_({ obj_xy: innerCW, obj_fill: flesh, arm2: lerp(PULL_A, FAR_REST, e), extra: [strip(line)] });
     };
-    const wrapped = scarf(wrappedLine);
-    const letGo = (u) => pose(behind, 0, 0, lerp(1.6, 0.15, ease(u)), 0, { obj_xy: wrapped, obj_z: SCARF_Z });
-    const grow = (u) => {
-      const g = ease(u / 0.8) + 0.08 * Math.sin(PI * clip((u - 0.6) / 0.4, 0, 1));
-      return pose(behind, 0, 0.08 * Math.sin(PI * u), 0.15, 0, { obj_xy: wrapped, obj_z: SCARF_Z, antenna: lerp(1.0, ANTENNA_GROWTH, g) });
+    const peeled = () => held_({ obj_xy: innerCW, obj_fill: flesh, extra: [pile] });
+
+    // --- squeeze it with both hands; liquid spurts out of the top and pools on the ground
+    const SQ_T = 3.2;
+    const PULSES = [0.9, 2.3];          // times of the two hardest squeezes (s)
+    const squeezeAt = (t) => PULSES.reduce((m, tc) => Math.max(m, Math.exp(-(((t - tc) / 0.35) ** 2))), 0);
+    const grip = skeleton(behind, 0, 0, HOLD_A).hand;
+    const cx = base[0];
+    const squeezed = (k) =>
+      innerCW.map(([x, y]) => [cx + (x - cx) * (1 - 0.5 * k * Math.exp(-(((y - grip[1]) / 0.12) ** 2))), base[1] + (y - base[1]) * (1 + 0.35 * k)]);
+    const topY = Math.max(...squeezed(1).map((p) => p[1]));
+    const spout = [cx + 0.02, topY];
+    const hash = (i) => { const x = Math.sin(i * 12.9898 + 78.233) * 43758.5453; return x - Math.floor(x); };
+    const drops = [];
+    PULSES.forEach((tc, j) => {
+      for (let i = 0; i < 14; i++) {
+        const q = 14 * j + i;
+        drops.push({ te: tc - 0.25 + (0.5 * i) / 14, vx: 0.35 + 0.6 * hash(q), vy: 1.6 + 1.2 * hash(q + 100) });
+      }
+    });
+    drops.forEach((d) => {
+      // time to fall from the spout back to the ground
+      d.tl = (d.vy + Math.sqrt(d.vy ** 2 + 2 * GRAVITY * spout[1])) / GRAVITY;
+      d.xl = spout[0] + d.vx * d.tl;
+    });
+    const puddleX = drops.reduce((s, d) => s + d.xl, 0) / drops.length;
+    const puddle = (frac) => ({ z: 1.5, pts: ellipse([puddleX, 0.02], 0.4 * Math.sqrt(frac), 0.035), fill: LIQUID, stroke: INK, lw: 1.0, closed: true });
+    const squeezing = (u) => {
+      const t = u * SQ_T, k = squeezeAt(t);
+      const a = HOLD_A - 0.07 * k;
+      const extra = [pile];
+      let landed = 0;
+      for (const d of drops) {
+        const dt = t - d.te;
+        if (dt <= 0) continue;
+        if (dt >= d.tl) { landed++; continue; }
+        const p = [spout[0] + d.vx * dt, spout[1] + d.vy * dt - 0.5 * GRAVITY * dt * dt];
+        extra.push({ z: HELD_Z + 0.003, pts: ellipse(p, 0.03, 0.03, 16), fill: LIQUID, stroke: INK, lw: 1.0, closed: true });
+      }
+      if (landed) extra.push(puddle(landed / drops.length));
+      return pose(behind, 0, 0.06 * k, a, 0, { obj_xy: squeezed(k), obj_fill: flesh, obj_z: HELD_Z, arm2: a, extra });
     };
-    const admire = () => pose(behind, 0, 0, 0.15, 0, { obj_xy: wrapped, obj_z: SCARF_Z, antenna: ANTENNA_GROWTH });
+    const squeezedDone = () => ({ ...squeezing(1), extra: [pile, puddle(1)] });
 
     const pushes = [];
-    for (let i = 0; i < PUSH_REPS; i++) pushes.push([0.7, push, slide(0, PUSH_DIST)], [0.7, push, slide(PUSH_DIST, 0)]);
+    const { dist, dur } = PUSH_STYLE[pushStyle] || PUSH_STYLE.arms;
+    for (let i = 0; i < PUSH_REPS; i++) pushes.push([dur, push, slide(0, dist)], [dur, push, slide(dist, 0)]);
 
     return [
       [0.8, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
       [0.45, jump, crouchDown], [jump_t, jump, airborne], [0.3, jump, squash], [0.5, jump, recover], [0.8, jump, stand],
       [hop_t, push, hopDown], [0.5, push, bend], ...pushes, [0.5, push, straighten], [1.0, push, done],
-      [0.5, wrap, bendDown], [0.7, wrap, lift], [0.7, wrap, stretch], [0.6, wrap, raiseUp],
-      [0.9, wrap, wind], [0.5, wrap, letGo], [0.4, wrap, admire], [1.5, wrap, grow], [1.5, wrap, admire],
+      [0.5, peel, bendDown], [0.7, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
+      [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [0.6, peel, peeled],
+      [SQ_T, squeeze, squeezing], [1.2, squeeze, squeezedDone],
     ];
   }
 
@@ -522,19 +628,20 @@
   // Rendering
   // ===========================================================================
   const XLIM = [-1.4, 3.4], YLIM = [-0.4, 4.1];
-  const PX_PER_UNIT = 160;                          // matches the Python figure (7.2 in tall at 100 dpi)
+  const PX_PER_UNIT = 160;                          // 720 px tall canvas
   const W = (XLIM[1] - XLIM[0]) * PX_PER_UNIT;      // 768
   const H = (YLIM[1] - YLIM[0]) * PX_PER_UNIT;      // 720
-  const PT = 100 / 72;                              // matplotlib points -> px at 100 dpi
+  const PT = 100 / 72;                              // points -> px at 100 dpi
 
   /** Every shape in the scene for a given state, sorted back-to-front. */
   function sceneShapes(style, obj, s) {
-    const skel = skeleton(s.fig_x, s.foot_y, s.crouch, s.arm, s.lean);
+    const skel = skeleton(s.fig_x, s.foot_y, s.crouch, s.arm, s.lean, s.feet, s.arm2, s.len2 ?? ARM);
     skel.antenna = s.antenna ?? 1.0;
     const shapes = alienShapes(skel, style);
     const objPts = s.obj_xy || obj.outline(s.obj_x, s.obj_bottom, s.obj_h);
-    shapes.push({ z: s.obj_xy ? s.obj_z : 2, pts: objPts, fill: obj.color, stroke: "black", lw: 1.5, closed: true });
-    // stable sort keeps insertion order for equal z (as matplotlib does)
+    shapes.push({ z: s.obj_z ?? 2, pts: objPts, fill: s.obj_fill || obj.color, stroke: "black", lw: 1.5, closed: true });
+    if (s.extra) shapes.push(...s.extra);
+    // stable sort keeps insertion order for equal z
     return shapes.sort((a, b) => a.z - b.z);
   }
 
@@ -595,10 +702,11 @@
   /**
    * Play one trial's animation on `canvas`. Resolves when it has finished.
    * opts.showLabels: draw object name / action / alien name at the top (off by default for studies).
+   * opts.push: push style, "arms" (default) or "glide" (see buildTimeline).
    */
   function play(canvas, style, obj, opts = {}) {
     const ctx = setupCanvas(canvas);
-    const timeline = buildTimeline(obj);
+    const timeline = buildTimeline(obj, opts.push);
     const total = totalDuration(timeline);
     let frames = 0, t0 = null;
     return new Promise((resolve) => {
@@ -643,5 +751,6 @@
   global.AlienAnim = {
     ALIENS, ALIENS_BY_NAME, OBJECT_SHAPES, OBJECT_COLORS,
     makeObject, randomTrials, play, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
+    setupCanvas, drawFrame,
   };
 })(typeof window !== "undefined" ? window : this);

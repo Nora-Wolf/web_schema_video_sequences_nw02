@@ -10,6 +10,7 @@
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
  *   ?alien=crimson     use one robe style for every trial
  *   ?labels=1          show object name / action / alien name above the animation (for piloting)
+ *   ?push=glide        push style in "3. Push": arms (default, feet planted) or glide (alien slides along)
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
 
@@ -67,6 +68,7 @@ const completionUrl = CONFIG.COMPLETION_URL.replaceAll("%SURVEY_CODE%", encodeUR
 const seed = params.has("seed") ? Number(params.get("seed")) : Math.floor(Math.random() * 2 ** 31);
 const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("alien") : null;
 const showLabels = params.get("labels") === "1";
+const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
 const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam);
 
@@ -79,6 +81,7 @@ jsPsych.data.addProperties({
   participant_id: participantId,
   survey_code: surveyCode,
   seed,
+  push_style: pushStyle,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
   user_agent: navigator.userAgent,
@@ -106,7 +109,7 @@ class AlienAnimationPlugin {
     const { style, obj } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { showLabels: trial.show_labels }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, obj, { showLabels: trial.show_labels, push: pushStyle }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,

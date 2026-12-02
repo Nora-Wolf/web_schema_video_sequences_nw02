@@ -1,19 +1,20 @@
 # Online version of the alien actions study
 
-A browser port of `../simple_actions.py` wrapped in a [jsPsych](https://www.jspsych.org) experiment.
+An animated alien actions study, run in the browser as a [jsPsych](https://www.jspsych.org) experiment.
 Each participant gets their own random alien/object/colour pairings, drawn from a seed that is
 saved with the data, so any session can be replayed.
 
 | File | What it is |
 |---|---|
 | `index.html` | The page participants open |
-| `animation.js` | The puppet, objects and timeline, ported line by line from the Python script |
+| `animation.js` | The puppet, objects and timeline of actions |
 | `experiment.js` | The study: consent, instructions, trials, saving data. **Edit the `CONFIG` block at the top.** |
 | `consent_done.html` | Page the Qualtrics consent form redirects to; it unlocks "I agree" in the study tab |
 
 ## Try it locally
 Open `index.html` in a browser. Useful URL parameters: `?labels=1` shows the action labels,
-`?seed=5` repeats a set of pairings, and `?alien=crimson` fixes the robe style.
+`?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, and `?push=glide`
+switches back to the original gliding push (`push_compare.html` shows both side by side).
 With no DataPipe ID set, the data downloads as a CSV at the end.
 
 ## Before you collect data
@@ -41,8 +42,3 @@ The study is live at **https://nora-wolf.github.io/web_schema_video_sequences_nw
 It's served from the public repo `Nora-Wolf/web_schema_video_sequences_nw02`, which is this folder.
 To publish changes, commit them and run `git push` from this folder. After a minute, GitHub Pages
 picks up the change.
-
-## Keeping it in sync with the Python script
-`animation.js` mirrors `simple_actions.py` function for function. If you change poses, timings or
-robe styles in Python, make the same edit in JS. A numerical check during the port matched the
-Python output to within 1e-15.
