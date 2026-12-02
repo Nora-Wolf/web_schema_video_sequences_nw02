@@ -21,20 +21,23 @@ With no DataPipe ID set, the data downloads as a CSV at the end.
    project. Paste its ID into `DATAPIPE_EXPERIMENT_ID` and enable data collection in DataPipe.
    Each participant's data then arrives in OSF as a CSV file.
 3. **Recruitment (SONA):** paste this into the study's **Study URL** field:
-   `https://nora-wolf.github.io/schema_project_2/web/index.html?survey_code=%SURVEY_CODE%`
+   `https://nora-wolf.github.io/schema_video_sequences_nw02/index.html?survey_code=%SURVEY_CODE%`
    SONA replaces `%SURVEY_CODE%` with each participant's unique code, which is saved as `participant_id`
    and `survey_code` in the data. To grant credit automatically, set `COMPLETION_URL` to SONA's
    client-side completion URL with `%SURVEY_CODE%` in place of `XXXX` (see the comment in `experiment.js`).
 4. **Recruitment (Prolific):** for Prolific, set `COMPLETION_URL` to your completion link. Then use this
-   study URL in Prolific: `https://…/index.html?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`
+   study URL in Prolific: `https://nora-wolf.github.io/schema_video_sequences_nw02/index.html?PROLIFIC_PID={{%PROLIFIC_PID%}}&STUDY_ID={{%STUDY_ID%}}&SESSION_ID={{%SESSION_ID%}}`
 
-## Get a link (GitHub Pages, free)
-1. Push this repo to GitHub.
-2. Go to **Settings → Pages → Build and deployment**, set Source to *Deploy from a branch*, choose `main` / `/ (root)`, and save.
-3. After a minute, the study is live at `https://<your-username>.github.io/<repo-name>/web/`.
+## Hosting (GitHub Pages)
+The study is live at **https://nora-wolf.github.io/schema_video_sequences_nw02/**.
 
-As an alternative, [Cognition.run](https://www.cognition.run) hosts jsPsych studies and stores the data for you.
-Paste in `animation.js` and `experiment.js`, then add the two plugin script URLs from `index.html`.
+It's served from the public repo `Nora-Wolf/schema_video_sequences_nw02`, which contains only this
+`web/` folder. The main project repo stays private. To publish changes, commit them in the main repo
+as usual, then run this from the main repo:
+
+    git subtree push --prefix web public main
+
+(`public` is the git remote for the public repo. After a minute, GitHub Pages picks up the change.)
 
 ## Keeping it in sync with the Python script
 `animation.js` mirrors `simple_actions.py` function for function. If you change poses, timings or
