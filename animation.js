@@ -39,7 +39,7 @@
  *   makeObject(shape, color)            -> one object
  *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, floor_family, vary, jump}, ...]; floor = floor colour
  *                                          (the same in every scene), vary = {object|action: {param: factor}},
- *                                          jump = jump variation; opts = {jumpProbs, jump}
+ *                                          jump = jump variation; opts = {jumpProbs, jump, jumpEach}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
  *                                          opts = {push, floor, vary, jump}
  */
@@ -1230,7 +1230,8 @@
    * [1 - VARY, 1 + VARY]; obj is already scaled by vary.object.size.
    * jump: the jump & squash variation, drawn independently per trial with chances opts.jumpProbs
    * ({typical, slight, alternative, inconsistent} relative weights; default JUMP_VARIATION_PROBS), or opts.jump
-   * for every trial.
+   * for every trial. opts.jumpEach (testing): trial i shows JUMP_VARIATIONS[i % 4] instead, so n = 4 shows each
+   * variation once, in order; it overrides opts.jump and opts.jumpProbs.
    */
   function randomTrials(n, seed, alienName, opts = {}) {
     const rng = mulberry32(seed);
@@ -1293,7 +1294,8 @@
       const [w, h] = OBJECT_SHAPES.square.default_size;
       const obj = makeObject("square", color, w * vary.object.size, h * vary.object.size);
       obj.color_family = family;
-      out.push({ style, obj, floor, floor_family: floorFamily, vary, jump: opts.jump || jump });
+      const fixed = opts.jumpEach ? JUMP_VARIATIONS[i % JUMP_VARIATIONS.length] : opts.jump;
+      out.push({ style, obj, floor, floor_family: floorFamily, vary, jump: fixed || jump });
     }
     return out;
   }

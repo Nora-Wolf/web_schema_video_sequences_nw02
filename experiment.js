@@ -12,6 +12,8 @@
  *   ?push=glide        push style in "1. Push": arms (default, feet planted) or glide (alien slides along)
  *   ?jump=slight       show one jump & squash variation in every trial (typical, slight, alternative or
  *                      inconsistent) instead of drawing it with CONFIG.JUMP_VARIATION_PROBS; for testing
+ *   ?test_each=1       test mode: show each jump & squash variation once (see CONFIG.TEST_SHOW_EACH_VARIATION);
+ *                      ?test_each=0 turns it off even when the CONFIG switch is on
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
 
@@ -30,6 +32,12 @@ const CONFIG = {
     alternative: 0.25,  // grabs the square by each end, lifts it and pulls the ends apart (wider and flatter)
     inconsistent: 0.25, // steps up to the square, grabs its side and tips it over towards the viewer
   },
+
+  // TEST SETTING. true = instead of drawing the jump & squash version at random, show each version once, in
+  // order (typical, slight, alternative, inconsistent), one per trial; the number of trials becomes 4 and
+  // JUMP_VARIATION_PROBS and ?jump= are ignored. Keep it false for real data collection. It can also be turned
+  // on for one visit with ?test_each=1 (or off with ?test_each=0) without editing this file. Saved as test_each.
+  TEST_SHOW_EACH_VARIATION: false,
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
@@ -81,9 +89,12 @@ const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("a
 const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
 const jumpParam = AlienAnim.JUMP_VARIATIONS.includes(params.get("jump")) ? params.get("jump") : null;
-const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam, {
+const testEach = params.has("test_each") ? params.get("test_each") === "1" : CONFIG.TEST_SHOW_EACH_VARIATION;
+const nTrials = testEach ? AlienAnim.JUMP_VARIATIONS.length : CONFIG.N_TRIALS;
+const trials = AlienAnim.randomTrials(nTrials, seed, alienParam, {
   jumpProbs: CONFIG.JUMP_VARIATION_PROBS,
   jump: jumpParam,
+  jumpEach: testEach,
 });
 
 const jsPsych = initJsPsych({
@@ -96,6 +107,7 @@ jsPsych.data.addProperties({
   survey_code: surveyCode,
   seed,
   push_style: pushStyle,
+  test_each: testEach,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
   user_agent: navigator.userAgent,
@@ -229,7 +241,7 @@ timeline.push({
 
 timeline.push({
   type: jsPsychHtmlButtonResponse,
-  stimulus: `<div class="study-text">${CONFIG.INSTRUCTIONS_HTML.replace("{N}", CONFIG.N_TRIALS)}</div>`,
+  stimulus: `<div class="study-text">${CONFIG.INSTRUCTIONS_HTML.replace("{N}", nTrials)}</div>`,
   choices: ["Start"],
   data: { phase: "instructions" },
 });
@@ -238,7 +250,7 @@ trials.forEach((spec, i) => {
   const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
-    stimulus: `<p>Animation ${i + 1} of ${CONFIG.N_TRIALS}</p>`,
+    stimulus: `<p>Animation ${i + 1} of ${nTrials}</p>`,
     choices: ["Play"],
     data: { ...info, phase: "ready" },
   });

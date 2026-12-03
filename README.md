@@ -15,6 +15,9 @@ saved with the data, so any session can be replayed.
 Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, `?push=glide`
 switches back to the original gliding push, and `?jump=slight` (or typical, alternative, inconsistent) shows one
 jump & squash variation in every trial.
+**Test setting:** `?test_each=1` (or `TEST_SHOW_EACH_VARIATION: true` in `CONFIG`) shows each jump & squash
+variation once, in order, instead of picking them at random; `?test_each=0` turns it off. Keep the CONFIG switch
+`false` when collecting data.
 With no DataPipe ID set, the data downloads as a CSV at the end.
 
 ## Before you collect data
