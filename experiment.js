@@ -15,6 +15,7 @@
  *   ?test_each=1       test mode: each squash variation in turn with the smallest variations, then the midpoint,
  *                      then the largest (see CONFIG.TEST_SHOW_EACH_VARIATION);
  *                      ?test_each=0 turns it off even when the CONFIG switch is on
+ *   ?allow_mobile=1    let a phone or tablet through (for testing; see CONFIG.COMPUTERS_ONLY)
  *   ?local=1           local test run (automatic when index.html is opened from this computer, i.e. file://
  *                      or localhost): the consent step doesn't wait for the Qualtrics form, the data downloads
  *                      as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA/Prolific.
@@ -83,6 +84,21 @@ const CONFIG = {
     <h2>Consent to participate</h2>
     <p>In this study you will watch short animations of a cartoon alien interacting with an object.</p>`,
 
+  // Full screen: true = after the consent form, participants must switch the browser to full screen (FULLSCREEN_HTML
+  // and a "Switch to full screen" button) before they can go on. If they leave full screen later (e.g. with Esc),
+  // the study is covered by FULLSCREEN_RETURN_HTML and a button until they go back; an animation that is playing
+  // keeps playing behind it (fullscreen_exit_count on that row shows this). Browsers only allow full screen after a
+  // click and always let Esc leave it, so this is as forced as a web page can make it. Browsers that can't do full
+  // screen (fullscreen_supported = false) get a Continue button instead. Full screen ends after the last question.
+  FULLSCREEN: true,
+  FULLSCREEN_HTML: `
+    <h2>Full screen</h2>
+    <p>This study runs in full screen. Please click the button below to switch to full screen, and stay in full
+    screen until the end of the study.</p>`,
+  FULLSCREEN_RETURN_HTML: `
+    <h2>Please return to full screen</h2>
+    <p>This study has to be done in full screen. Click the button below to go back to full screen and continue.</p>`,
+
   // Shown after the consent form, before the first animation: one screen per entry, in order.
   // Every screen but the last has a "Next" button; the last one has "Start".
   INSTRUCTIONS_HTML: [
@@ -104,11 +120,15 @@ const CONFIG = {
   // FREE RECALL TEST, after each block of animations, before the recognition memory test (MEMORY_TEST): a new
   // alien (one not seen in any video, a different one each time) and N_STEPS text boxes, one per step, in which
   // participants write what this alien should do. First an instructions screen (INSTRUCTIONS_HTML + the alien),
-  // then the test screen (PROMPT_HTML, the alien, the boxes). Every box must be filled in.
+  // then the test screen (PROMPT_HTML, the alien, the boxes). Every box must have at least MIN_CHARS characters
+  // (not counting spaces at the start or end); otherwise TOO_SHORT_MESSAGE is shown on it.
   // Saved with phase = "free_recall": block, recall_alien (style name), recall_robe_color, recall_step_1 ... _5.
   FREE_RECALL: {
     ENABLED: true,
     N_STEPS: 5,
+    MIN_CHARS: 5,
+    // shown on a box with fewer than MIN_CHARS characters (participants are not told the number)
+    TOO_SHORT_MESSAGE: "Please write more. Do your best to guess what you remember.",
     INSTRUCTIONS_HTML: `
       <h2>Memory test</h2>
       <p>This alien wants to also successfully complete the sequence of actions. On the next screen, describe what
@@ -137,11 +157,11 @@ const CONFIG = {
     INSTRUCTIONS_HTML: `
       <h2>Memory test</h2>
       <p>Now we will test your memory for the videos you just watched.</p>
-      <p>Each time, you will first see one of the aliens. Then you will see a short clip of that alien squashing
-      the square.</p>
-      <p>Before each clip, we will tell you what to pay attention to: either <b>the alien's action</b> (how it
-      squashed the square) or <b>the color of the object</b>. Some clips show the same action or color you saw with
-      that alien. Others are different.</p>
+      <p>Each time, you will first see one of the aliens. Then you will see a short clip of that alien performing an
+      action. Your task is to remember whether or not you saw that specific clip exactly as is already, or whether
+      this clip is now different.</p>
+      <p>Some clips will test you on your memory for the alien's action. Others will test you on your memory for the
+      color of the object. Some clips show the same action or color you saw with that alien. Others are different.</p>
       <p>Each time, say whether it is the same as what you saw with that alien.</p>`,
     AGAIN_HTML: `
       <h2>Memory test</h2>
@@ -185,6 +205,15 @@ const CONFIG = {
   ],
   // Asked on the last page with a required text box (saved as additional_comments).
   ADDITIONAL_COMMENTS_QUESTION: "Is there anything else you would like to tell us or comment on about this study?",
+
+  // Computers only: true = phones and tablets see COMPUTERS_ONLY_HTML instead of the study (before the consent
+  // form) and can't go on; nothing is saved for them. Detected from the browser (phone/tablet in the browser's
+  // description, an iPad, or a touch screen with no mouse). Add ?allow_mobile=1 to the URL to test on a phone.
+  COMPUTERS_ONLY: true,
+  COMPUTERS_ONLY_HTML: `
+    <h2>Please use a computer</h2>
+    <p>This study can only be done on a laptop or desktop computer, not on a phone or tablet.</p>
+    <p>Please open the study link again on a computer to take part.</p>`,
 };
 
 // =============================================================================
@@ -300,7 +329,161 @@ for (const v of AlienAnim.SQUASH_VARIATIONS) {
   if (probes.length && shown && shown < MEMORY_TYPES.length) console.warn(`only ${shown} "${v}" sequence(s): not every memory-test type can be tested on it; raise N_TRIALS`);
 }
 
+// ---- per-screen timing and attention (added to every data row in on_trial_finish below) ----
+//   screen_duration_ms  time from the screen appearing to it ending (for animations: how long it played)
+//   left_page_count / left_page_ms   times the participant switched tab, minimised or hid the window, and for how long
+//   lost_focus_count / lost_focus_ms times the window lost focus (also counts clicking into another window, even
+//                       if the study stayed visible)
+//   paste_count         pastes into a text box; first_input_ms  time from the screen appearing to the first typing
+//   window_width / window_height  browser window size at the end of the screen (in case it was resized)
+let cur = null;
+const newScreen = () => ({
+  start: performance.now(), hidden: 0, hiddenMs: 0, hiddenAt: document.hidden ? performance.now() : null,
+  blur: 0, blurMs: 0, blurAt: document.hasFocus() ? null : performance.now(), pastes: 0, firstInput: null,
+  fsExits: 0, fsOffMs: 0, fsOffAt: fsEnforced && !fsElement() ? performance.now() : null,
+});
+document.addEventListener("visibilitychange", () => {
+  if (!cur) return;
+  if (document.hidden) { cur.hidden++; cur.hiddenAt = performance.now(); }
+  else if (cur.hiddenAt !== null) { cur.hiddenMs += performance.now() - cur.hiddenAt; cur.hiddenAt = null; }
+});
+window.addEventListener("blur", () => { if (cur) { cur.blur++; cur.blurAt = performance.now(); } });
+
+// ---- full screen (CONFIG.FULLSCREEN) ----
+//   fullscreen_exit_count / fullscreen_off_ms   times the participant left full screen on this screen, and how long
+//                       they were out of it (only counted once full screen is required, i.e. after the full-screen step)
+const fsElement = () => document.fullscreenElement || document.webkitFullscreenElement || null;
+const fsSupported = !!(document.fullscreenEnabled || document.webkitFullscreenEnabled);
+const requestFs = () => {
+  const el = document.documentElement;
+  const req = el.requestFullscreen || el.webkitRequestFullscreen;
+  if (!req) return Promise.reject(new Error("full screen not supported"));
+  try {
+    const r = req.call(el);
+    if (r && r.then) return r;
+    // older Safari returns nothing: check shortly afterwards
+    return new Promise((ok, fail) => setTimeout(() => (fsElement() ? ok() : fail(new Error("no full screen"))), 500));
+  } catch (e) { return Promise.reject(e); }
+};
+const exitFs = () => {
+  const ex = document.exitFullscreen || document.webkitExitFullscreen;
+  if (ex && fsElement()) Promise.resolve(ex.call(document)).catch(() => {});
+};
+let fsEnforced = false; // true from the full-screen step until after the last question
+let fsOverlay = null;
+const showFsOverlay = (show) => {
+  if (!fsOverlay) {
+    fsOverlay = document.createElement("div");
+    fsOverlay.id = "fs-overlay";
+    fsOverlay.hidden = true;
+    fsOverlay.innerHTML = `<div class="study-text">${CONFIG.FULLSCREEN_RETURN_HTML}</div>
+      <button class="jspsych-btn" id="fs-return">Return to full screen</button>
+      <p id="fs-return-error" hidden>Full screen didn't start. Please try the button again.</p>`;
+    document.body.appendChild(fsOverlay);
+    fsOverlay.querySelector("#fs-return").addEventListener("click", () => {
+      fsOverlay.querySelector("#fs-return-error").hidden = true;
+      requestFs().catch(() => { fsOverlay.querySelector("#fs-return-error").hidden = false; });
+    });
+  }
+  fsOverlay.hidden = !show;
+};
+const onFsChange = () => {
+  const off = fsEnforced && !fsElement();
+  if (cur) {
+    if (off && cur.fsOffAt === null) { cur.fsExits++; cur.fsOffAt = performance.now(); }
+    else if (!off && cur.fsOffAt !== null) { cur.fsOffMs += performance.now() - cur.fsOffAt; cur.fsOffAt = null; }
+  }
+  showFsOverlay(off);
+};
+document.addEventListener("fullscreenchange", onFsChange);
+document.addEventListener("webkitfullscreenchange", onFsChange);
+const stopFullscreen = () => {
+  fsEnforced = false;
+  onFsChange(); // closes the current screen's off-time and hides the cover
+  exitFs();
+};
+window.addEventListener("focus", () => {
+  if (cur && cur.blurAt !== null) { cur.blurMs += performance.now() - cur.blurAt; cur.blurAt = null; }
+});
+document.addEventListener("paste", () => { if (cur) cur.pastes++; }, true);
+document.addEventListener("input", () => {
+  if (cur && cur.firstInput === null) cur.firstInput = performance.now() - cur.start;
+}, true);
+
+// ---- device and session (saved on every row) ----
+const mq = (q) => (window.matchMedia ? window.matchMedia(q).matches : null);
+const uaData = navigator.userAgentData || null;
+// times this participant ID has opened the study in this browser (2+ = reloaded or came back; the seed is new
+// each time, so earlier attempts' data is not continued)
+const attemptKey = `alien_study_attempts_${participantId}`;
+let sessionAttempt = null;
+try {
+  sessionAttempt = Number(localStorage.getItem(attemptKey) || 0) + 1;
+  localStorage.setItem(attemptKey, String(sessionAttempt));
+} catch (e) { /* storage blocked */ }
+const navEntry = performance.getEntriesByType ? performance.getEntriesByType("navigation")[0] : null;
+const codeVersion = (() => {
+  try { return new URL(document.currentScript.src).searchParams.get("v"); } catch (e) { return null; }
+})();
+const studyStart = new Date();
+// phone or tablet (see CONFIG.COMPUTERS_ONLY): the browser says so (Chrome's userAgentData.mobile is false on Android
+// tablets, hence the user-agent check too), an iPad (iPadOS reports itself as a Mac, but Macs have no touch screen),
+// or the main pointer is a finger and there's no mouse (touch-screen laptops have a mouse or trackpad, so they pass)
+const isPhoneOrTablet =
+  !!(uaData && uaData.mobile) ||
+  /Mobi|Android|iPhone|iPad|iPod|Tablet|Silk|Kindle|PlayBook|BlackBerry|Opera Mini|IEMobile/i.test(navigator.userAgent) ||
+  (/Macintosh/.test(navigator.userAgent) && navigator.maxTouchPoints > 1) ||
+  (mq("(pointer: coarse)") === true && mq("(any-pointer: fine)") === false);
+const deviceInfo = {
+  study_code_version: codeVersion,           // the ?v= number of experiment.js in index.html
+  start_time: studyStart.toISOString(),      // UTC
+  timezone: Intl.DateTimeFormat().resolvedOptions().timeZone || "",
+  timezone_offset_min: -studyStart.getTimezoneOffset(),
+  session_attempt: sessionAttempt,
+  page_load_type: navEntry ? navEntry.type : "", // navigate / reload / back_forward
+  user_agent: navigator.userAgent,
+  browser_brands: uaData ? uaData.brands.map((b) => `${b.brand} ${b.version}`).join("; ") : "",
+  os_platform: (uaData && uaData.platform) || navigator.platform || "",
+  is_mobile: isPhoneOrTablet,
+  touch_points: navigator.maxTouchPoints || 0,
+  pointer_coarse: mq("(pointer: coarse)"),   // true = touch screen is the main pointer
+  can_hover: mq("(hover: hover)"),           // false = no mouse
+  screen_width: window.screen.width, screen_height: window.screen.height,
+  screen_avail_width: window.screen.availWidth, screen_avail_height: window.screen.availHeight,
+  screen_orientation: (window.screen.orientation && window.screen.orientation.type) || "",
+  device_pixel_ratio: window.devicePixelRatio || 1,
+  color_depth: window.screen.colorDepth,
+  color_gamut: mq("(color-gamut: p3)") ? (mq("(color-gamut: rec2020)") ? "rec2020" : "p3") : mq("(color-gamut: srgb)") ? "srgb" : "",
+  dark_mode: mq("(prefers-color-scheme: dark)"),
+  reduced_motion: mq("(prefers-reduced-motion: reduce)"),
+  start_window_width: window.innerWidth, start_window_height: window.innerHeight,
+  language: navigator.language || "",
+  languages: (navigator.languages || []).join("; "),
+  cpu_cores: navigator.hardwareConcurrency || null,
+  device_memory_gb: navigator.deviceMemory || null,
+  connection_type: (navigator.connection && navigator.connection.effectiveType) || "",
+  cookies_enabled: navigator.cookieEnabled,
+};
+
 const jsPsych = initJsPsych({
+  on_trial_start: () => { cur = newScreen(); },
+  on_trial_finish: (d) => {
+    if (!cur) return;
+    const now = performance.now();
+    const hiddenMs = cur.hiddenMs + (cur.hiddenAt !== null ? now - cur.hiddenAt : 0);
+    const blurMs = cur.blurMs + (cur.blurAt !== null ? now - cur.blurAt : 0);
+    const fsOffMs = cur.fsOffMs + (cur.fsOffAt !== null ? now - cur.fsOffAt : 0);
+    Object.assign(d, {
+      screen_duration_ms: Math.round(now - cur.start),
+      left_page_count: cur.hidden, left_page_ms: Math.round(hiddenMs),
+      lost_focus_count: cur.blur, lost_focus_ms: Math.round(blurMs),
+      paste_count: cur.pastes,
+      first_input_ms: cur.firstInput === null ? null : Math.round(cur.firstInput),
+      window_width: window.innerWidth, window_height: window.innerHeight,
+      fullscreen: !!fsElement(),
+      fullscreen_exit_count: cur.fsExits, fullscreen_off_ms: Math.round(fsOffMs),
+    });
+  },
   on_finish: () => {
     if (completionUrl) window.location.href = completionUrl;
   },
@@ -314,7 +497,7 @@ jsPsych.data.addProperties({
   local_run: localRun,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
-  user_agent: navigator.userAgent,
+  ...deviceInfo,
 });
 
 // =============================================================================
@@ -326,6 +509,21 @@ const objectInfo = (obj) => ({ object_shape: obj.name, object_color: obj.color, 
 // squash_motion, squash_amount, peel_skin, peel_speed, end_antenna
 const varyInfo = (vary) =>
   Object.fromEntries(Object.keys(vary).flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
+
+// data columns on how the animation played: animation_duration_s, animation_frames, mean_fps, max_frame_gap_ms (the
+// longest pause between frames: over ~100 ms the animation visibly stuttered), stimulus_width_px / stimulus_height_px
+// (the size the animation was shown at on the participant's screen, in CSS pixels)
+const playbackInfo = ({ duration_s, frames, max_frame_gap_ms }, canvas) => {
+  const box = canvas.getBoundingClientRect();
+  return {
+    animation_duration_s: Math.round(duration_s * 1000) / 1000,
+    animation_frames: frames,
+    mean_fps: Math.round((frames / duration_s) * 10) / 10,
+    max_frame_gap_ms,
+    stimulus_width_px: Math.round(box.width),
+    stimulus_height_px: Math.round(box.height),
+  };
+};
 
 class AlienAnimationPlugin {
   static info = {
@@ -349,16 +547,18 @@ class AlienAnimationPlugin {
       const { style, obj, floor, vary, squash } = probes[trial.probe_index];
       display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
       AlienAnim.play(display_element.querySelector("#anim-canvas"), style, obj, { floor, vary, squash, scenes: ["squash"] })
-        .then(({ duration_s, frames }) => {
+        .then((r) => {
+          const shown = playbackInfo(r, display_element.querySelector("#anim-canvas"));
           display_element.innerHTML = "";
-          this.jsPsych.finishTrial({ animation_duration_s: Math.round(duration_s * 1000) / 1000, animation_frames: frames });
+          this.jsPsych.finishTrial(shown);
         });
       return;
     }
     const { style, obj, floor, vary, squash, level } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { floor, vary, squash }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, obj, { floor, vary, squash }).then((r) => {
+      const shown = playbackInfo(r, canvas);
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
@@ -371,9 +571,7 @@ class AlienAnimationPlugin {
         variation_level: level,
         ...objectInfo(obj),
         ...varyInfo(vary),
-        animation_duration_s: Math.round(duration_s * 1000) / 1000,
-        animation_frames: frames,
-        mean_fps: Math.round((frames / duration_s) * 10) / 10,
+        ...shown,
       });
     });
   }
@@ -460,8 +658,31 @@ timeline.push({
     d.consent_form_ms = consentOpenedAt ? Date.now() - consentOpenedAt : null;
     d.consent_signal = consentSignal;
     d.qualtrics_response_id = flag ? flag.rid : null;
+    d.consent_submitted_at = flag ? flag.t : null; // when the consent form was submitted (UTC)
   },
 });
+
+// ---- full screen (CONFIG.FULLSCREEN): can't go on until the browser is in full screen ----
+if (CONFIG.FULLSCREEN) {
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<div class="study-text">${CONFIG.FULLSCREEN_HTML}</div>
+      <button class="jspsych-btn" id="fs-enter">${fsSupported ? "Switch to full screen" : "Continue"}</button>
+      <p id="fs-enter-error" hidden>Full screen didn't start. Please try the button again.</p>`,
+    choices: [],
+    data: { phase: "fullscreen", fullscreen_supported: fsSupported },
+    on_load: () => {
+      const err = document.getElementById("fs-enter-error");
+      document.getElementById("fs-enter").addEventListener("click", () => {
+        if (!fsSupported) { jsPsych.finishTrial(); return; } // this browser can't do full screen
+        err.hidden = true;
+        requestFs()
+          .then(() => { fsEnforced = true; onFsChange(); jsPsych.finishTrial(); })
+          .catch(() => { err.hidden = false; });
+      });
+    },
+  });
+}
 
 CONFIG.INSTRUCTIONS_HTML.forEach((html, k, pages) => {
   timeline.push({
@@ -480,8 +701,41 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 const canSkipVideos = testEach || localRun;
 const videosSkipped = Array(nBlocks).fill(false);
 
+// ---- saving to DataPipe (see CONFIG.DATAPIPE_EXPERIMENT_ID) ----
+// The data so far is uploaded after each block's memory test, without making the participant wait, so the data of
+// people who stop part-way is kept; the full data is uploaded at the end. All of a session's files start with
+// <participant id>_<start time in ms>; each file holds everything up to that point, so for each participant use the
+// "_complete" file, or else the highest "_block<b>" one (the participant stopped during the next block).
+// Not used in local test runs, which download one CSV at the end.
+const fileStem = `${participantId}_${studyStart.getTime()}`;
+const uploadCsv = (name, attempt = 1) =>
+  fetch("https://pipe.jspsych.org/api/data/", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Accept: "*/*" },
+    body: JSON.stringify({
+      experimentID: CONFIG.DATAPIPE_EXPERIMENT_ID,
+      // a retry gets its own name, in case the earlier attempt did arrive (DataPipe won't overwrite a file)
+      filename: `${fileStem}_${name}${attempt > 1 ? `_try${attempt}` : ""}.csv`,
+      data: jsPsych.data.get().csv(),
+    }),
+  })
+    .then((r) => { if (!r.ok) throw new Error(r.status); })
+    .catch((e) => (attempt < 3 ? new Promise((ok) => setTimeout(ok, 1500)).then(() => uploadCsv(name, attempt + 1)) : Promise.reject(e)));
+const blockSaved = Array(nBlocks).fill(null); // true / false once each block's upload has finished
+const pushBlockSave = (b) => {
+  if (saveLocally) return;
+  timeline.push({
+    type: jsPsychCallFunction,
+    func: () => {
+      uploadCsv(`block${b}`).then(() => { blockSaved[b - 1] = true; }, () => { blockSaved[b - 1] = false; });
+    },
+    data: { phase: "block_save", block: b },
+  });
+};
+
 // ---- the study: for each block (CONFIG.N_BLOCKS), its animations, then the memory test on them ----
 for (let b = 1; b <= nBlocks; b++) {
+  if (b > 1) pushBlockSave(b - 1); // the previous block has just ended
   // before every block but the first: CONFIG.MEMORY_TEST.NEXT_BLOCK_HTML (only when there are memory tests)
   if (b > 1 && (probes.length || CONFIG.FREE_RECALL.ENABLED)) {
     timeline.push({
@@ -526,13 +780,24 @@ for (let b = 1; b <= nBlocks; b++) {
     });
     const boxes = [...Array(CONFIG.FREE_RECALL.N_STEPS).keys()].map((k) =>
       `<label class="recall-step"><b>Step ${k + 1}</b><textarea name="step_${k + 1}" rows="7" required></textarea></label>`).join("");
+    // too short (spaces at the start/end don't count) or empty: the browser shows TOO_SHORT_MESSAGE on that box when
+    // they press Submit (it doesn't say how many characters are needed)
+    const checkLength = (ta) => {
+      ta.setCustomValidity(ta.value.trim().length >= CONFIG.FREE_RECALL.MIN_CHARS ? "" : CONFIG.FREE_RECALL.TOO_SHORT_MESSAGE);
+    };
     timeline.push({
       type: jsPsychSurveyHtmlForm,
       preamble: `<div class="study-text">${CONFIG.FREE_RECALL.PROMPT_HTML}</div>${alienHtml("recall-alien")}`,
       html: `<div class="recall-steps">${boxes}</div>`,
       button_label: "Submit",
       data: { ...recallInfo, phase: "free_recall" },
-      on_load: () => AlienAnim.drawAlien(document.getElementById("recall-alien"), alien),
+      on_load: () => {
+        AlienAnim.drawAlien(document.getElementById("recall-alien"), alien);
+        document.querySelectorAll(".recall-steps textarea").forEach((ta) => {
+          checkLength(ta);
+          ta.addEventListener("input", () => checkLength(ta));
+        });
+      },
       on_finish: (d) => {
         for (let k = 1; k <= CONFIG.FREE_RECALL.N_STEPS; k++) d[`recall_step_${k}`] = (d.response[`step_${k}`] || "").trim();
       },
@@ -590,6 +855,7 @@ for (let b = 1; b <= nBlocks; b++) {
     });
   });
 }
+pushBlockSave(nBlocks);
 
 // ---- end-of-study questions (CONFIG.PERCEPTION_QUESTIONS, then CONFIG.ADDITIONAL_COMMENTS_QUESTION) ----
 const paragraphs = (s) => s.split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
@@ -626,6 +892,73 @@ timeline.push({
   on_finish: (d) => { d.additional_comments = d.response.additional_comments.trim(); },
 });
 
+// ---- summary: one row (phase = "summary") with the time spent on each part of the study, in ms ----
+//   total_ms, end_time; consent_ms, fullscreen_ms, instructions_ms, questions_ms (end-of-study questions + comments);
+//   per block b: block<b>_videos_ms (the "Animation N" pages + animations), block<b>_free_recall_ms,
+//   block<b>_memory_test_ms; and over the whole study: left_page_count/_ms, lost_focus_count/_ms, paste_count,
+//   min_window_width/height (smallest window size on any screen), mean_fps_videos, max_frame_gap_ms_videos,
+//   while animations played (videos_ = study animations, memory_clips_ = memory-test clips): <pre>_left_page_ms,
+//   <pre>_lost_focus_ms, <pre>_fullscreen_off_ms, n_<pre>_with_away (animations during which they left the page,
+//   window or full screen at all); max_play_delay_ms / median_play_delay_ms (time to press Play before an animation),
+//   block<b>_saved (whether the upload after block b arrived: true / false, null = still sending).
+const partOf = (row) => {
+  const p = row.phase;
+  if (p === "consent" || p === "fullscreen" || p === "instructions") return p;
+  if (p === "perception" || p === "additional_comments") return "questions";
+  if (["next_block", "ready", "trial"].includes(p)) return `block${row.block}_videos`;
+  if (["free_recall_instructions", "free_recall"].includes(p)) return `block${row.block}_free_recall`;
+  if (["memory_instructions", "memory_cue", "memory_clip", "memory_test"].includes(p)) return `block${row.block}_memory_test`;
+  return null;
+};
+timeline.push({
+  type: jsPsychCallFunction,
+  func: () => {
+    stopFullscreen(); // the questions are done: leave full screen for the saving and thank-you screens
+    const rows = jsPsych.data.get().values();
+    const out = { phase: "summary", end_time: new Date().toISOString(), total_ms: Date.now() - studyStart.getTime() };
+    for (const key of ["consent", "fullscreen", "instructions", ...[...Array(nBlocks).keys()].flatMap((b) =>
+      [`block${b + 1}_videos`, `block${b + 1}_free_recall`, `block${b + 1}_memory_test`]), "questions"]) out[`${key}_ms`] = 0;
+    const sum = (k) => rows.reduce((a, r) => a + (r[k] || 0), 0);
+    for (const r of rows) {
+      const part = partOf(r);
+      if (part && r.screen_duration_ms != null) out[`${part}_ms`] = (out[`${part}_ms`] || 0) + r.screen_duration_ms;
+    }
+    Object.assign(out, {
+      total_left_page_count: sum("left_page_count"), total_left_page_ms: sum("left_page_ms"),
+      total_lost_focus_count: sum("lost_focus_count"), total_lost_focus_ms: sum("lost_focus_ms"),
+      total_paste_count: sum("paste_count"),
+      total_fullscreen_exit_count: sum("fullscreen_exit_count"), total_fullscreen_off_ms: sum("fullscreen_off_ms"),
+      min_window_width: Math.min(...rows.map((r) => r.window_width).filter(Number.isFinite)),
+      min_window_height: Math.min(...rows.map((r) => r.window_height).filter(Number.isFinite)),
+    });
+    const vids = rows.filter((r) => r.phase === "trial");
+    // attention while the animations were playing (study animations = videos_, memory-test clips = memory_clips_):
+    // time away from the page / window / full screen, and how many animations had any of it
+    const away = (r) => r.left_page_count > 0 || r.lost_focus_count > 0 || r.fullscreen_exit_count > 0;
+    for (const [pre, set] of [["videos", vids], ["memory_clips", rows.filter((r) => r.phase === "memory_clip")]]) {
+      const s = (k) => set.reduce((a, r) => a + (r[k] || 0), 0);
+      Object.assign(out, {
+        [`${pre}_left_page_ms`]: s("left_page_ms"), [`${pre}_lost_focus_ms`]: s("lost_focus_ms"),
+        [`${pre}_fullscreen_off_ms`]: s("fullscreen_off_ms"), [`n_${pre}_with_away`]: set.filter(away).length,
+      });
+    }
+    // the "Animation N of M" page before each animation: how long they took to press Play (long = maybe away)
+    const plays = rows.filter((r) => r.phase === "ready" && Number.isFinite(r.rt)).map((r) => r.rt).sort((a, b) => a - b);
+    out.max_play_delay_ms = plays.length ? plays[plays.length - 1] : null;
+    out.median_play_delay_ms = plays.length ? plays[Math.floor((plays.length - 1) / 2)] : null;
+    out.n_videos_watched = vids.length;
+    out.mean_fps_videos = vids.length ? round3(vids.reduce((a, r) => a + r.mean_fps, 0) / vids.length) : null;
+    out.max_frame_gap_ms_videos = vids.length ? Math.max(...vids.map((r) => r.max_frame_gap_ms)) : null;
+    // after-block uploads: true = arrived, false = failed, null = still sending (or a local test run)
+    blockSaved.forEach((ok, b) => { out[`block${b + 1}_saved`] = saveLocally ? null : ok; });
+    return out;
+  },
+  on_finish: (d) => {
+    Object.assign(d, d.value);
+    delete d.value;
+  },
+});
+
 // save data
 if (saveLocally) {
   timeline.push({
@@ -642,20 +975,7 @@ if (saveLocally) {
     stimulus: "<p>Saving your responses&hellip;</p>",
     choices: [],
     on_load: () => {
-      const data = jsPsych.data.get().csv();
-      const send = (attempt) =>
-        fetch("https://pipe.jspsych.org/api/data/", {
-          method: "POST",
-          headers: { "Content-Type": "application/json", Accept: "*/*" },
-          body: JSON.stringify({
-            experimentID: CONFIG.DATAPIPE_EXPERIMENT_ID,
-            filename: `${participantId}_${Date.now()}.csv`,
-            data,
-          }),
-        })
-          .then((r) => { if (!r.ok) throw new Error(r.status); })
-          .catch((e) => (attempt < 3 ? new Promise((ok) => setTimeout(ok, 1500)).then(() => send(attempt + 1)) : Promise.reject(e)));
-      send(1)
+      uploadCsv("complete")
         .then(() => jsPsych.finishTrial({ phase: "save", saved: true }))
         .catch(() => {
           // last resort: let the participant download the file so nothing is lost
@@ -680,4 +1000,14 @@ timeline.push({
   data: { phase: "end" },
 });
 
-jsPsych.run(timeline);
+// phones and tablets (CONFIG.COMPUTERS_ONLY): only the "please use a computer" screen, which can't be left, and no
+// data is saved or sent
+if (CONFIG.COMPUTERS_ONLY && isPhoneOrTablet && params.get("allow_mobile") !== "1") {
+  jsPsych.run([{
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<div class="study-text">${CONFIG.COMPUTERS_ONLY_HTML}</div>`,
+    choices: [],
+  }]);
+} else {
+  jsPsych.run(timeline);
+}

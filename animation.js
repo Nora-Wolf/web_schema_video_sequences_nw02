@@ -56,7 +56,7 @@
  *                                          sequences from opts.levels, else ""; the array's extraAliens property
  *                                          holds opts.extraAliens more alien styles; opts = {extraAliens, squashProbs, squashExact,
  *                                          squash, squashEach, levels}
- *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
+ *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames, max_frame_gap_ms} when the animation ends;
  *                                          opts = {push, floor, vary, squash, scenes}; scenes (optional, e.g.
  *                                          ["squash"]) plays only those scenes (used for the memory test clips)
  *   drawAlien(canvas, style, floor)     -> draws a still of the alien on its own (no object), standing on the floor
@@ -1471,16 +1471,19 @@
       timeline = timeline.filter(([, label]) => labels.includes(label));
     }
     const total = totalDuration(timeline);
-    let frames = 0, t0 = null;
+    let frames = 0, t0 = null, prev = null, maxGap = 0;
     return new Promise((resolve) => {
       function tick(now) {
         if (t0 === null) t0 = now;
+        // longest time between two frames: a big gap means the animation stalled or the tab was hidden
+        if (prev !== null) maxGap = Math.max(maxGap, now - prev);
+        prev = now;
         const t = (now - t0) / 1000;
         const [, s] = stateAt(timeline, Math.min(t, total));
         drawFrame(ctx, style, s, opts.floor || GROUND);
         frames++;
         if (t < total) requestAnimationFrame(tick);
-        else resolve({ duration_s: t, frames });
+        else resolve({ duration_s: t, frames, max_frame_gap_ms: Math.round(maxGap) });
       }
       requestAnimationFrame(tick);
     });
