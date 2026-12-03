@@ -4,6 +4,11 @@ An animated alien actions study, run in the browser as a [jsPsych](https://www.j
 Each participant gets their own random alien/object/colour pairings, drawn from a seed that is
 saved with the data, so any session can be replayed.
 
+Each participant is assigned **version A** (the four squash variations 25% each) or **version B** (50% typical,
+the other three 16.7% each) at random from their participant ID, so the same ID always gets the same version.
+The proportions are `VERSIONS` in the `CONFIG` block; the version is saved as `version`. Add `?version=A` or
+`?version=B` to the URL to force one when testing.
+
 | File | What it is |
 |---|---|
 | `index.html` | The page participants open |
@@ -39,7 +44,7 @@ recognition test on just that block's sequences (hits and false alarms; settings
 goes: 8 videos, free recall + memory test, 8 videos, free recall + memory test, 8 videos, free recall + memory test. Every block gets the squash variations and
 test types as evenly as possible (at 25% each: 2 of each variation per block, one tested on action and one on color);
 the `block` column says which block a row belongs to. Each
-sequence is tested on one type, half each, crossed with the squash variations (each variation gets both types; the study deals each participant exact counts of each variation from `SQUASH_VARIATION_PROBS`): **action** (which squash variation) or **color** (the object's
+sequence is tested on one type, half each, crossed with the squash variations (each variation gets both types; the study deals each participant exact counts of each variation from their version in `VERSIONS`): **action** (which squash variation) or **color** (the object's
 colour). Each tested sequence gets two
 probes in random order within its block's test, intermixed with the others: the target (exactly what was shown) and a lure (only the
 tested feature changed). A probe shows the alien on its own and tells the participant which feature to pay attention to

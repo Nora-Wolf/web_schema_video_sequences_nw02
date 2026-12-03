@@ -9,8 +9,9 @@
  *   ?PROLIFIC_PID=...  or  ?participant=...   participant ID, saved with the data
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
  *   ?alien=crimson     use one alien style (collar, trim, robe shape, tentacle) for every trial; the robe colour is still random
+ *   ?version=B         force study version A or B (see CONFIG.VERSIONS) instead of assigning it from the participant ID
  *   ?squash=slight     show one squash variation in every trial (typical, slight, alternative or
- *                      inconsistent) instead of drawing it with CONFIG.SQUASH_VARIATION_PROBS; for testing
+ *                      inconsistent) instead of drawing it with the version's proportions; for testing
  *   ?test_each=1       test mode: each squash variation in turn with the smallest variations, then the midpoint,
  *                      then the largest (see CONFIG.TEST_SHOW_EACH_VARIATION);
  *                      ?test_each=0 turns it off even when the CONFIG switch is on
@@ -34,21 +35,24 @@ const CONFIG = {
   // color. Saved as block. 1 = all animations first, then one memory test on all of them.
   N_BLOCKS: 3,
 
-  // Share of each version of the "3. Squash" scene. Each participant gets exactly these proportions of N_TRIALS
-  // (rounded), in a random order; e.g. 12 trials at 25% each = 3 of each.
+  // Study versions: the share of each variation of the "3. Squash" scene. Each participant is assigned one version
+  // at random from their participant ID (the same ID always gets the same version; see "Setup" below), and gets
+  // exactly these proportions of N_TRIALS (rounded), in a random order; e.g. 24 trials at 25% each = 6 of each.
   // These are relative weights, so they don't have to add up to 1 (e.g. 3/1/1/1 = 50%/16.7%/16.7%/16.7%).
-  // Set one to 0 to never show it. The version shown is saved in the data as squash_variation.
-  SQUASH_VARIATION_PROBS: {
-    typical: 0.25,      // jumps onto the square from a distance and squashes it flat
-    slight: 0.25,       // takes a few steps closer, hops onto the square and squashes it flat
-    alternative: 0.25,  // grabs the square by each end, lifts it and pulls the ends apart (wider and flatter)
-    inconsistent: 0.25, // steps up to the square, grabs its side and tips it over towards the viewer
+  // Set one to 0 to never show it. Saved as version; the variation shown is saved as squash_variation.
+  //   typical      - jumps onto the square from a distance and squashes it flat
+  //   slight       - takes a few steps closer, hops onto the square and squashes it flat
+  //   alternative  - grabs the square by each end, lifts it and pulls the ends apart (wider and flatter)
+  //   inconsistent - steps up to the square, grabs its side and tips it over towards the viewer
+  VERSIONS: {
+    A: { typical: 1, slight: 1, alternative: 1, inconsistent: 1 }, // 25% each (24 trials: 6/6/6/6)
+    B: { typical: 3, slight: 1, alternative: 1, inconsistent: 1 }, // 50% typical (24 trials: 12/4/4/4)
   },
 
   // TEST SETTING. true = instead of random trials, show 12: for each squash version in turn (typical, slight,
   // alternative, inconsistent), every variation (object size, push distance, toss height and distance, squash
   // movement and amount, peel skin and speed, tentacle) at its smallest (-40%), then at the midpoint, then at its
-  // largest (+40%). Saved as variation_level = min / mid / max. N_TRIALS, SQUASH_VARIATION_PROBS and ?squash= are
+  // largest (+40%). Saved as variation_level = min / mid / max. N_TRIALS, VERSIONS and ?squash= are
   // ignored. Keep it false for real data collection. It can also be turned on for one visit with ?test_each=1 (or
   // off with ?test_each=0) without editing this file. Saved as test_each.
   TEST_SHOW_EACH_VARIATION: false,
@@ -197,11 +201,23 @@ const completionUrl = localRun ? "" : CONFIG.COMPLETION_URL.replaceAll("%SURVEY_
 const seed = params.has("seed") ? Number(params.get("seed")) : Math.floor(Math.random() * 2 ** 31);
 const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("alien") : null;
 const saveLocally = localRun || !CONFIG.DATAPIPE_EXPERIMENT_ID;
+// Study version (see CONFIG.VERSIONS): ?version=A / ?version=B forces one; otherwise it's picked at random from a
+// hash of the participant ID, so each ID always gets the same version (e.g. if they reload) and the versions split
+// about evenly across participants.
+const versionNames = Object.keys(CONFIG.VERSIONS);
+const hashString = (s) => {
+  let h = 0x811c9dc5; // FNV-1a
+  for (const c of s) h = Math.imul(h ^ c.codePointAt(0), 0x01000193);
+  return h >>> 0;
+};
+const version = versionNames.includes(params.get("version"))
+  ? params.get("version")
+  : versionNames[hashString(participantId) % versionNames.length];
 const squashParam = AlienAnim.SQUASH_VARIATIONS.includes(params.get("squash")) ? params.get("squash") : null;
 const testEach = params.has("test_each") ? params.get("test_each") === "1" : CONFIG.TEST_SHOW_EACH_VARIATION;
 // test mode: no random trials, just the 12 test sequences (each squash variation x smallest / midpoint / largest)
 const generated = AlienAnim.randomTrials(testEach ? 0 : CONFIG.N_TRIALS, seed, alienParam, {
-  squashProbs: CONFIG.SQUASH_VARIATION_PROBS,
+  squashProbs: CONFIG.VERSIONS[version],
   squashExact: true,
   squash: squashParam,
   levels: testEach ? ["min", "mid", "max"] : [],
@@ -293,6 +309,7 @@ jsPsych.data.addProperties({
   participant_id: participantId,
   survey_code: surveyCode,
   seed,
+  version,
   test_each: testEach,
   local_run: localRun,
   study_id: params.get("STUDY_ID") || "",
