@@ -256,10 +256,11 @@ The memory tests after blocks 2 and 3 follow the same rules (A = action, C = col
 ## Data saved
 One row per screen (`phase` says which part of the study it is). The data is uploaded to DataPipe after each
 block's memory test (in the background, the participant doesn't wait) and again at the end, so the data of people who
-stop part-way is kept. A session's files are named `<participant id>_<start time>_block1.csv`, `..._block2.csv`,
-`..._block3.csv`, `..._complete.csv` (`_try2` / `_try3` if an upload had to be retried). Each file holds everything up
-to that point, so for each participant use the `_complete` file, or else the highest `_block` one. Local test runs
-just download one CSV at the end.
+stop part-way is kept. A session's files are named `<study name>-code<survey code>-<start date and time, UTC>-<part>.csv`, e.g.
+`RANG_NW_02-code125738-2026-12-03-190415-block1.csv`, then `-block2`, `-block3`, `-complete` (`-try2` / `-try3` if an
+upload had to be retried). The study name is `CONFIG.STUDY_NAME`. Each file holds everything up to that point, so for
+each participant use the `-complete` file, or else the highest `-block` one. Local test runs just download one CSV at
+the end (`...-local.csv`).
 - **Every row:** participant and session (`participant_id`, `seed`, `version`, `start_time` in UTC, `timezone`,
   `session_attempt` = how many times this ID has opened the study in this browser, `page_load_type` = navigate / reload,
   `study_code_version`) and device (`user_agent`, `browser_brands`, `os_platform`, `is_mobile`, `touch_points`,
