@@ -12,7 +12,6 @@
  *   ?push=glide        push style in "1. Push": arms (default, feet planted) or glide (alien slides along)
  *   ?jump=slight       show one jump & squash variation in every trial (typical, slight, alternative or
  *                      inconsistent) instead of drawing it with CONFIG.JUMP_VARIATION_PROBS; for testing
- *   ?end=full          show this version of the end result (short or full) instead of CONFIG.END_VERSION; for testing
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
 
@@ -31,12 +30,6 @@ const CONFIG = {
     alternative: 0.25,  // walks in, grabs the square's side and pulls it out wider and flatter
     inconsistent: 0.25, // walks in, grabs the square's side and tips it over towards the viewer
   },
-
-  // Which version of the end result (all four objects built into a hovercraft) to show in every trial:
-  //   "short" - the hexagon is pushed over to the circle, then the square and triangle are carried over
-  //   "full"  - the original: all three pieces carried over one by one, with turns and pauses
-  // The version shown is saved in the data as end_version.
-  END_VERSION: "short",
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
@@ -88,7 +81,6 @@ const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("a
 const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
 const jumpParam = AlienAnim.JUMP_VARIATIONS.includes(params.get("jump")) ? params.get("jump") : null;
-const endVersion = AlienAnim.END_VERSIONS.includes(params.get("end")) ? params.get("end") : CONFIG.END_VERSION;
 const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam, {
   jumpProbs: CONFIG.JUMP_VARIATION_PROBS,
   jump: jumpParam,
@@ -104,7 +96,6 @@ jsPsych.data.addProperties({
   survey_code: surveyCode,
   seed,
   push_style: pushStyle,
-  end_version: endVersion,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
   user_agent: navigator.userAgent,
@@ -113,23 +104,20 @@ jsPsych.data.addProperties({
 // =============================================================================
 // Custom plugin: plays one animation, ends when it has finished
 // =============================================================================
-// data columns for a trial's objects: toss_shape, toss_color, toss_color_family, jump_shape, ...
-const objectInfo = (objs) =>
-  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => [
-    [`${a}_shape`, objs[a].name], [`${a}_color`, objs[a].color], [`${a}_color_family`, objs[a].color_family],
-  ]));
-// data columns for each scene's floor: toss_floor, jump_floor, push_floor, peel_floor, end_floor
+// data columns for the trial's object (the same one in every scene): object_shape, object_color, object_color_family
+const objectInfo = (obj) => ({ object_shape: obj.name, object_color: obj.color, object_color_family: obj.color_family });
+// data columns for each scene's floor: push_floor, toss_floor, jump_floor, peel_floor, end_floor
 const floorInfo = (floors) => Object.fromEntries(AlienAnim.SCENES.map((sc) => [`${sc}_floor`, floors[sc]]));
-// data columns for each action's variation factors (1 = the default look): toss_size, toss_height, jump_squash, ...
+// data columns for the variation factors (1 = the default look): object_size, push_dist, toss_height, jump_squash, ...
 const varyInfo = (vary) =>
-  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
+  Object.fromEntries(Object.keys(vary).flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
 
 class AlienAnimationPlugin {
   static info = {
     name: "alien-animation",
     parameters: {
       // index into `trials`; the spec itself isn't passed as a parameter because jsPsych would
-      // evaluate the functions inside it (objs.*.outline) as dynamic parameters and break them
+      // evaluate the functions inside it (obj.outline) as dynamic parameters and break them
       trial_index: { type: jsPsychModule.ParameterType.INT, default: undefined },
     },
   };
@@ -139,17 +127,17 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, objs, floors, vary, jump } = trials[trial.trial_index];
+    const { style, obj, floors, vary, jump } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, objs, { push: pushStyle, floors, vary, jump, end: endVersion }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, obj, { push: pushStyle, floors, vary, jump }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
         robe_color: style.robe,
         robe_color_family: style.robe_family,
         jump_variation: jump,
-        ...objectInfo(objs),
+        ...objectInfo(obj),
         ...floorInfo(floors),
         ...varyInfo(vary),
         animation_duration_s: Math.round(duration_s * 1000) / 1000,
@@ -246,7 +234,7 @@ timeline.push({
 });
 
 trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.objs), ...floorInfo(spec.floors), ...varyInfo(spec.vary) };
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.obj), ...floorInfo(spec.floors), ...varyInfo(spec.vary) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<p>Animation ${i + 1} of ${CONFIG.N_TRIALS}</p>`,
