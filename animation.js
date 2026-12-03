@@ -1,7 +1,7 @@
 /*
  * The alien vector puppet pushes, tosses, squashes and peels one object -- the same square, in a random
  * colour, throughout. The alien is on screen from the start and stays there: each action starts where the
- * previous one left the alien and the square (the floor colour changes with each action).
+ * previous one left the alien and the square. The floor is one colour throughout.
  *
  * CURRENT ORDER OF ACTIONS (keep this list in sync with the list returned by buildTimeline):
  *   1. Push            - standing behind the square, puts both hands on its side, pushes it back and forth (2x)
@@ -12,7 +12,8 @@
  *                        CONFIG.JUMP_VARIATION_PROBS in experiment.js); each leaves it equally flat:
  *        typical      - jumps onto the square from where it threw it, squashes it flat and hops down behind it
  *        slight       - takes a few steps closer, hops onto it, squashes it flat and hops down
- *        alternative  - steps up to it, puts both hands on its side and pulls it out wider and flatter
+ *        alternative  - steps up behind it, grabs it by each end, lifts it, pulls the ends apart so it gets
+ *                       wider and flatter, then lowers it and lets go (it drops back onto the ground)
  *        inconsistent - steps up to it, puts both hands on its side and tips it 90 degrees over towards the viewer
  *                                                                [varies: jump height, squash amount]
  *   4. Peel            - steps up to the squashed square, puts both hands on its side, lifts it, peels the
@@ -21,11 +22,13 @@
  *   The square's size also varies (once per trial, the same in every scene).
  *   Each varied value is drawn per trial, uniform within +/-20% of the current value (VARY).
  *   The square is a random shade of a random colour family (red, orange, yellow, green, blue, purple); the
- *   alien's robe is a random shade of a different family; floor colours are random pastels; no exact colour
+ *   alien's robe is a random shade of a different family; the floor is a random pastel; no exact colour
  *   ever repeats.
  * Then, not an action:
- *   End result         - raises the peeled square it is holding to its neck, where it wraps round the neck
- *                        like a scarf; then the tentacle on top of its head grows.
+ *   End result         - places the peeled square it is holding across its neck (one end in each hand), lets
+ *                        go with the near hand so the front drapes down like a scarf, bends the other end round
+ *                        the back of its neck with the far hand; the tentacle on top of its head grows; then a
+ *                        little cheer (arms raised, two small hops).
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
@@ -33,11 +36,11 @@
  *   ALIENS, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   JUMP_VARIATIONS, JUMP_VARIATION_PROBS
  *   makeObject(shape, color)            -> one object
- *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floors, vary, jump}, ...]; floors = {scene: floor
- *                                          colour}, vary = {object|action: {param: factor}}, jump = jump
- *                                          variation; opts = {jumpProbs, jump}
+ *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, vary, jump}, ...]; floor = floor colour
+ *                                          (the same in every scene), vary = {object|action: {param: factor}},
+ *                                          jump = jump variation; opts = {jumpProbs, jump}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
- *                                          opts = {push, floors, vary, jump}
+ *                                          opts = {push, floor, vary, jump}
  */
 (function (global) {
   "use strict";
@@ -71,10 +74,9 @@
   // every action uses the same object: a square
   const ACTIONS = ["push", "toss", "jump", "peel"];
 
-  // each scene (the four actions, then the end result) has its own floor colour
+  // the scenes: the four actions, then the end result
   const SCENE_LABELS = { push: "1. Push", toss: "2. Toss", jump: "3. Jump & squash", peel: "4. Peel", end: "End result" };
   const SCENES = Object.keys(SCENE_LABELS);
-  const SCENE_OF_LABEL = Object.fromEntries(SCENES.map((k) => [SCENE_LABELS[k], k]));
 
   // Colours are drawn at random (see randomTrials): hue, saturation and lightness each uniform in these ranges.
   // The object gets a random colour family (primary + secondary colours), and any shade within that family's
@@ -127,7 +129,7 @@
   // the square the same (squashed) height:
   //   typical      - jumps onto the square from a distance and squashes it flat
   //   slight       - takes a few steps closer, hops onto the square and squashes it flat
-  //   alternative  - steps up to the square, grabs its side with both hands and pulls it out wider and flatter
+  //   alternative  - grabs the square by each end, lifts it and pulls the ends apart so it gets wider and flatter
   //   inconsistent - steps up to the square, grabs its side and tips it over towards the viewer
   const JUMP_VARIATIONS = ["typical", "slight", "alternative", "inconsistent"];
   // Default chance of each variation (relative weights; they don't have to add up to 1).
@@ -755,26 +757,68 @@
       return pose(x, y, c, lerp(-0.5, 2.6, ease(u / 0.6)), 0, startQ);
     };
 
-    // alternative & inconsistent: walk up to the square's side and put both hands on it (as for the push)
+    // inconsistent: walk up to the square's side and put both hands on it (as for the push)
     const cq = contact(Q, hq);
     const qx = cq.behind;
     const bendQ = bendTo(cq, startQ);
     // then let go and stand up straight
     const letGo = (from, to, scene) => (u) => blendPose(from, to, ease(u), scene);
 
-    // alternative: pull its near side out (stepping back) while the far side stays put, so it gets wider and flatter
-    const rightQ = LAND_X + Q.width / 2;
-    const stretchedQ = (e) => {
-      const w = Q.width + stretchGrow * e, oh = lerp(hq, hs, e), ox = rightQ - w / 2;
-      const pts = Q.unit_xy.map(([ux, uy]) => [ox + ux * w, uy * oh]);
-      return { o: { unit_xy: Q.unit_xy, width: w }, oh, ox, scene: { obj: Q, obj_xy: pts } };
+    // alternative: step up behind the middle of the square, crouch and grab it by each end (near hand on the
+    // right end, far hand on the left end), stand up lifting it, then pull the ends apart so it gets wider and
+    // flatter; lower it a little and let go, and it drops back onto the ground where it was. Throughout, the
+    // square is drawn in front of the alien's body (but behind its head and near arm), so both ends show.
+    const BOX_FRONT_Z = 3.4;
+    const startQf = { ...startQ, obj_z: BOX_FRONT_Z };
+    const GRIP = 0.75;                                      // grip height on each end, as a fraction of its height
+    const SHOULDER_UP = TORSO - ARM_DROP;                   // arm roots above the hips (standing straight)
+    const hipY = (c) => (THIGH + SHIN) * (1 - 0.5 * c);
+    const plantedMid = [[LAND_X - 0.1, 0], [LAND_X + 0.1, 0]];
+    // the square w wide and oh tall, its bottom-centre at (LAND_X, b)
+    const boxAt = (w, oh, b) => ({ obj: Q, obj_z: BOX_FRONT_Z, obj_xy: Q.unit_xy.map(([ux, uy]) => [LAND_X + ux * w, b + uy * oh]) });
+    // arm angle and length (longer than usual only if the square is pulled wider than the arms span) to a palm target
+    const aim = (root, t) => { const v = sub(t, root); return [Math.atan2(v[0], -v[1]), norm(v) / (PALM / ARM)]; };
+    // both hands on the ends of a w wide square, gripping at height gy, crouching c
+    const gripPose = (c, w, gy, scene) => {
+      const root = [LAND_X, hipY(c) + SHOULDER_UP];
+      const [a1, l1] = aim(root, [LAND_X + w / 2 + PALM_GAP, gy]), [a2, l2] = aim(root, [LAND_X - w / 2 - PALM_GAP, gy]);
+      return pose(LAND_X, 0, c, a1, 0, { feet: plantedMid, len1: l1, arm2: a2, len2: l2, ...scene });
     };
-    const pull = (u) => {
-      const e = ease(u), s = stretchedQ(e), x = qx - stretchGrow * e;
-      return sidePose(s.o, s.oh, s.ox, x, backFeet(x, qx, qx - stretchGrow), s.scene);
+    // how far below the arm roots the hands are when the arms are straight (full length) and the palms dx apart
+    const armDrop = (dx) => Math.sqrt(Math.max(PALM ** 2 - dx ** 2, 0));
+    const drop0 = armDrop(Q.width / 2 + PALM_GAP);
+    const crouchGrab = clip(2 * (1 - (GRIP * hq + drop0 - SHOULDER_UP) / (THIGH + SHIN)), 0, 1.4);
+    const liftedB = (c) => hipY(c) + SHOULDER_UP - drop0 - GRIP * hq; // the square's bottom while lifted, unstretched
+    const standMid = (scene) => pose(LAND_X, 0, 0, 0.15, 0, { feet: plantedMid, ...scene });
+    const grabbed = gripPose(crouchGrab, Q.width, GRIP * hq, startQf);
+    const grabEnds = (u) => blendPose(standMid(startQf), grabbed, ease(u), startQf);
+    const liftUp = (u) => {
+      const c = lerp(crouchGrab, 0, ease(u)), b = liftedB(c);
+      return gripPose(c, Q.width, b + GRIP * hq, boxAt(Q.width, hq, b));
     };
-    const pulled = pull(1), stretchedEnd = stretchedQ(1).scene;
-    const stoodStretch = pose(qx - stretchGrow, 0, 0, 0.15, 0, stretchedEnd);
+    // pulling the ends apart while standing: the arms stay straight, so the square rises a little as it widens
+    const stretchAt = (e) => {
+      const w = Q.width + stretchGrow * e, oh = lerp(hq, hs, e);
+      const gy = lerp(liftedB(0) + GRIP * hq, hipY(0) + SHOULDER_UP - armDrop(w / 2 + PALM_GAP), e);
+      return { w, oh, gy, b: gy - GRIP * oh };
+    };
+    const pullApart = (u) => { const s = stretchAt(ease(u)); return gripPose(0, s.w, s.gy, boxAt(s.w, s.oh, s.b)); };
+    const wide = stretchAt(1), wideW = wide.w;
+    const LOWER_C = 0.8;
+    const lowered = (e) => {
+      const c = lerp(0, LOWER_C, e), dy = hipY(0) - hipY(c);
+      return { c, gy: wide.gy - dy, b: wide.b - dy };
+    };
+    const lowerDown = (u) => { const l = lowered(ease(u)); return gripPose(l.c, wideW, l.gy, boxAt(wideW, hs, l.b)); };
+    // let go: the hands open out and the square falls straight down to the ground
+    const dropB = lowered(1).b, fallT = Math.sqrt((2 * Math.max(dropB, 0.01)) / GRAVITY);
+    const heldLow = lowerDown(1), stretchedEnd = boxAt(wideW, hs, 0);
+    const crouchedRest = pose(LAND_X, 0, LOWER_C, 0.15, 0, { feet: plantedMid });
+    const LET_GO_T = fallT + 0.15; // the fall, then a moment on the ground
+    const letGoWide = (u) =>
+      blendPose(heldLow, crouchedRest, ease(u), boxAt(wideW, hs, Math.max(dropB - 0.5 * GRAVITY * (u * LET_GO_T) ** 2, 0)));
+    const standUpWide = (u) => blendPose(crouchedRest, standMid(stretchedEnd), ease(u), stretchedEnd);
+    const stoodStretch = standMid(stretchedEnd);
 
     // inconsistent: tip it over towards the viewer (90 degrees about its bottom front edge). It is a box hs deep,
     // so lying down it is hs tall: its front face tilts away (shrinking, darker) and its top face comes into view
@@ -806,9 +850,9 @@
         [0.35, jump, hopCrouch], [hopT, jump, hopAir], ...squashSegs,
       ],
       alternative: [
-        stepTo(jump, FIG_X, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
-        [1.6, jump, pull], [0.3, jump, () => pulled], [0.6, jump, letGo(pulled, stoodStretch, stretchedEnd)],
-        [1.0, jump, () => stoodStretch],
+        stepTo(jump, FIG_X, LAND_X, startQf), [0.6, jump, grabEnds], [0.3, jump, () => grabbed],
+        [0.7, jump, liftUp], [1.6, jump, pullApart], [0.3, jump, () => pullApart(1)], [0.5, jump, lowerDown],
+        [LET_GO_T, jump, letGoWide], [0.5, jump, standUpWide], [0.8, jump, () => stoodStretch],
       ],
       inconsistent: [
         stepTo(jump, FIG_X, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
@@ -817,13 +861,13 @@
       ],
     }[jumpVariation];
     // where each variation leaves the alien standing
-    const jumpEndX = { typical: behind, slight: behind, alternative: qx - stretchGrow, inconsistent: qx }[jumpVariation];
+    const jumpEndX = { typical: behind, slight: behind, alternative: LAND_X, inconsistent: qx }[jumpVariation];
 
     // --- pick up the squashed square, then peel off the whole skin. It is where and as the jump & squash left
-    // it: hs tall, and wider if the "alternative" variation pulled it out (its right side stayed put).
+    // it: hs tall, and wider if the "alternative" variation pulled it out (it stays centred on LAND_X).
     const slabGrow = jumpVariation === "alternative" ? stretchGrow : 0;
     const Qs = slabGrow ? makeObject("square", Q.color, Q.width + slabGrow, hs) : Q;
-    const PEEL_X = LAND_X - slabGrow / 2;
+    const PEEL_X = LAND_X;
     const cl = contact(Qs, hs, PEEL_X);
     const bx = cl.behind;
     const HELD_Z = 3.55; // between the far arm (behind) and the near arm (in front)
@@ -897,13 +941,15 @@
 
     // ======================================================================
     // End result: carrying on from the peel (the alien still holds the peeled square, the skin lies on the
-    // ground), it raises the square to its neck, where it wraps round the neck like a scarf: a band round the
-    // neck, one end hanging down the front and the other down the back. Then the tentacle on top of its head grows.
+    // ground). It places the square straight across its neck, holding one end in each hand; lets go with the near
+    // hand, so the front part drapes into a band with one end hanging down the front; then the far hand bends the
+    // other end round the back of the neck, where it hangs down the back. The tentacle on top of its head grows,
+    // and it cheers: both arms up, two little hops.
     // ======================================================================
     const END = SCENE_LABELS.end;
     const SCARF_Z = HELD_Z;    // as held in the peel: behind the near arm, in front of the head (below the eyes
                                // and mouth, which it never reaches)
-    const SCARF_BACK_Z = 3.04; // the end down the back: behind the body and the far arm
+    const SCARF_BACK_Z = 3.04; // the part behind the neck: behind the body and the far arm
     const ANTENNA_GROWN = 2.2; // the tentacle's stalk grows to this many times its usual length
     const Lp = makeObject("square", flesh, Qs.width - 2 * LAYER, hs - 2 * LAYER); // the peeled square
     const ih = Lp.height;
@@ -915,12 +961,16 @@
       const v = sub(target, armRoot);
       return [Math.atan2(v[0], -v[1]), Math.min(norm(v) / (PALM / ARM), ARM)];
     };
-    const [nearA, nearL] = reachTo(add(S, [0.28, -0.02]));
-    const [farA, farL] = reachTo(add(S, [0.34, 0.05]));
     const palmAt = (a, len) => palmOf(skeleton(ex, 0, 0, a, 0, null, null, ARM, len).arms[0]);
-    // the square's bottom-centre: in the near hand as the peel left it, then held across the front of the neck
+    const REST_NEAR = 0.15, REST_FAR = 0.3;
+
+    // placed on the neck: straight across it, its middle at the neck, low enough to stay below the eyes
+    const neckAt = [S[0], Math.min(S[1] - 0.02, S[1] + 0.1 - ih)];
+    const placedL = neckAt[0] - Lp.width / 2, placedR = neckAt[0] + Lp.width / 2, midY = neckAt[1] + ih / 2;
+    const nearEnd = add([placedR, midY], [PALM_GAP, 0]), farEnd = add([placedL, midY], [-PALM_GAP, 0]);
+    const [nearA, nearL] = reachTo(nearEnd), [farA, farL] = reachTo(farEnd);
+    // the square's bottom-centre: in the near hand as the peel left it, then on the neck
     const liftedAt = [base[0], base[1] + LAYER];
-    const neckAt = [S[0] + 0.03, S[1] + 0.1 - ih];
     const gripFrom = sub(liftedAt, palmAt(1.3, ARM)), gripTo = sub(neckAt, palmAt(nearA, nearL));
 
     // the scarf, relative to the shoulder; how far its ends hang down follows the square's width
@@ -931,42 +981,72 @@
       [0.2, -tail / 2], [0.21, -tail], ...fringe(0.21, 0.05, -tail), [0.05, -tail], [0.06, -tail / 2], [0.06, -0.06],
       [0, -0.06], [-0.08, -0.045], [-0.17, -0.02],
     ], S);
-    const backRoot = add(S, [-0.12, 0.03]);
     const scarfBack = shift([
       [-0.08, 0.06], [-0.17, 0.05], [-0.28, -back / 2], [-0.36, -back], ...fringe(-0.36, -0.2, -back), [-0.2, -back],
       [-0.16, -back / 2], [-0.08, -0.03],
     ], S);
     const scarfShape = (z, pts) => ({ z, pts, fill: flesh, stroke: INK, lw: 1.5, closed: true });
-    // wrapping (e in [0, 1]): the square held at the neck turns into the band and front end; the back end grows
-    // out from behind the neck
-    const slabNeck = resampleClosed(Lp.outline(neckAt[0], neckAt[1], ih));
-    const frontLoop = resampleClosed(scarfFront);
-    const scarf = (e) => {
-      const extra = [pile, scarfShape(SCARF_Z, lerpPts(slabNeck, frontLoop, e))];
-      if (e > 0.02) extra.push(scarfShape(SCARF_BACK_Z, scarfBack.map((p) => add(backRoot, mul(sub(p, backRoot), e)))));
-      return { obj: null, extra };
-    };
+    // once placed, the square is two parts, split at the back of the neck: the front part (band and front end)
+    // and the back part (bent round behind the neck)
+    const SPLIT_X = S[0] - 0.12;
+    const rect = (x0, x1) => [[x0, neckAt[1]], [x1, neckAt[1]], [x1, neckAt[1] + ih], [x0, neckAt[1] + ih]];
+    const frontFrom = resampleClosed(rect(SPLIT_X, placedR)), frontTo = resampleClosed(scarfFront);
+    const backFrom = resampleClosed(rect(placedL, SPLIT_X)), backTo = resampleClosed(scarfBack);
+    // ef: how far the front has draped, eb: how far the back has been bent round; dy lifts it all (for the hops)
+    const scarf = (ef, eb, dy = 0) => ({
+      obj: null,
+      extra: [
+        pile,
+        scarfShape(SCARF_Z, shift(lerpPts(frontFrom, frontTo, ef), [0, dy])),
+        scarfShape(SCARF_BACK_Z, shift(lerpPts(backFrom, backTo, eb), [0, dy])),
+      ],
+    });
 
-    // raise the square from the near hand to the front of the neck, both hands holding it there
+    // 1. raise the square from the near hand and place it across the neck, the near hand on its front end and
+    //    the far hand reaching round to its back end
     const raise = (u) => {
       const e = ease(u), a = lerp(1.3, nearA, e), len = lerp(ARM, nearL, e);
       const [x, b] = add(palmAt(a, len), lerpP(gripFrom, gripTo, e));
       return pose(ex, 0, 0, a, 0, {
-        len1: len, arm2: lerp(1.45, farA, e), len2: lerp(ARM, farL, e),
+        len1: len, arm2: lerp(1.3 + 0.15, farA, e), len2: lerp(ARM, farL, e),
         obj: Lp, obj_x: x, obj_bottom: b, obj_h: ih, obj_z: SCARF_Z, extra: [pile],
       });
     };
-    const atNeck = (scene) => pose(ex, 0, 0, nearA, 0, { len1: nearL, arm2: farA, len2: farL, ...scene });
-    const wrap = (u) => atNeck(scarf(ease(u)));
-    const worn = scarf(1);
-    const standing = (o = {}) => pose(ex, 0, 0, 0.15, 0, { ...worn, ...o });
-    const lowerArms = (u) => blendPose(atNeck(worn), standing(), ease(u), worn);
-    // the tentacle grows, overshooting a little before it settles
+    const placed = pose(ex, 0, 0, nearA, 0, { len1: nearL, arm2: farA, len2: farL, ...scarf(0, 0) });
+    // 2. let go with the near hand: the front part drapes round the front of the neck and hangs down
+    const drapeFront = (u) => {
+      const e = ease(u);
+      return pose(ex, 0, 0, lerp(nearA, REST_NEAR, e), 0, { len1: lerp(nearL, ARM, e), arm2: farA, len2: farL, ...scarf(e, 0) });
+    };
+    // 3. the far hand bends the back part round behind the neck, then goes back down
+    const backEnd = add(S, [-0.3, -back + 0.04]);
+    const bendBack = (u) => {
+      const e = ease(u);
+      const hand = add(lerpP(farEnd, backEnd, e), mul([-0.12, 0.1], Math.sin(PI * e)));
+      const [a2, l2] = reachTo(hand);
+      return pose(ex, 0, 0, REST_NEAR, 0, { arm2: a2, len2: l2, ...scarf(1, e) });
+    };
+    const worn = scarf(1, 1);
+    const standing = (o = {}) => pose(ex, 0, 0, REST_NEAR, 0, { ...worn, ...o });
+    const farDown = (u) => blendPose(bendBack(1), standing(), ease(u), worn);
+    // 4. the tentacle grows, overshooting a little before it settles
     const backOut = (u) => 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2;
     const grow = (u) => standing({ antenna: lerp(1, ANTENNA_GROWN, backOut(u)) });
+    // 5. a little cheer: both arms up in a V, two little hops with the arms pumping, then arms down
+    const grown = { antenna: ANTENNA_GROWN };
+    const CHEER_NEAR = 2.0, CHEER_FAR = -2.0, HOP = 0.12; // arms wide enough to clear the face
+    const cheerPose = (k, dy = 0, pump = 0) =>
+      pose(ex, dy, 0, lerp(REST_NEAR, CHEER_NEAR + pump, k), 0, { arm2: lerp(REST_FAR, CHEER_FAR - pump, k), ...scarf(1, 1, dy), ...grown });
+    const armsUp = (u) => cheerPose(ease(u));
+    const hops = (u) => {
+      const ph = (2 * u) % 1; // two hops
+      return cheerPose(1, HOP * Math.sin(PI * ph), 0.2 * Math.sin(PI * ph));
+    };
+    const armsDown = (u) => cheerPose(1 - ease(u));
     const endSegs = [
-      [0.9, END, raise], [1.4, END, wrap], [0.6, END, lowerArms], [0.5, END, () => standing()],
-      [1.4, END, grow], [1.5, END, () => standing({ antenna: ANTENNA_GROWN })],
+      [0.9, END, raise], [0.3, END, () => placed], [0.7, END, drapeFront], [1.2, END, bendBack], [0.5, END, farDown],
+      [0.4, END, () => standing()], [1.4, END, grow], [0.3, END, () => standing(grown)],
+      [0.4, END, armsUp], [1.0, END, hops], [0.5, END, armsDown], [1.0, END, () => standing(grown)],
     ];
 
     const pushes = [];
@@ -981,7 +1061,8 @@
       [0.5, toss, pt.bendDown], [0.3, toss, ct.touching], [0.8, toss, pt.lift],
       [(ct.behind - FIG_X) / WALK_SPEED, toss, carryBack], [0.3, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
       ...jumpSegs,
-      stepTo(peel, jumpEndX, bx, groundAt(Qs, hs, PEEL_X)),
+      // (after the "alternative" variation the alien steps back out from behind the square)
+      stepTo(peel, jumpEndX, bx, { ...groundAt(Qs, hs, PEEL_X), ...(jumpVariation === "alternative" ? { obj_z: BOX_FRONT_Z } : {}) }),
       [0.5, peel, bendDown], [0.3, peel, cl.touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
       [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
       ...endSegs,
@@ -1076,7 +1157,7 @@
    * Play one trial's animation on `canvas`. Resolves when it has finished.
    * obj: the square used in every scene (see makeObject / randomTrials).
    * opts.push: push style, "arms" (default) or "glide" (see buildTimeline).
-   * opts.floors: {push, toss, jump, peel, end} floor CSS colours.
+   * opts.floor: the floor's CSS colour (the same in every scene).
    * opts.vary: per-action variation factors (see buildTimeline); default is no variation.
    * opts.jump: which jump & squash variation to show (JUMP_VARIATIONS); default "typical".
    */
@@ -1089,9 +1170,8 @@
       function tick(now) {
         if (t0 === null) t0 = now;
         const t = (now - t0) / 1000;
-        const [label, s] = stateAt(timeline, Math.min(t, total));
-        const f = opts.floors && opts.floors[SCENE_OF_LABEL[label]];
-        drawFrame(ctx, style, s, f || GROUND);
+        const [, s] = stateAt(timeline, Math.min(t, total));
+        drawFrame(ctx, style, s, opts.floor || GROUND);
         frames++;
         if (t < total) requestAnimationFrame(tick);
         else resolve({ duration_s: t, frames });
@@ -1125,10 +1205,10 @@
   }
 
   /**
-   * n trials of {style, obj, floors, vary, jump}. Aliens, colours, variation and jump variation each have their
+   * n trials of {style, obj, floor, vary, jump}. Aliens, colours, variation and jump variation each have their
    * own random stream. Colours: the object (a square) gets a random colour family (COLOR_FAMILIES), stored as
    * obj.color_family; hue, saturation and lightness uniform within that family's OBJECT_HSL ranges
-   * (floors: FLOOR_HSL). style is a copy of the alien style with its robe / robe_back recoloured in a different
+   * (floor: FLOOR_HSL). style is a copy of the alien style with its robe / robe_back recoloured in a different
    * family (style.robe_family). No exact colour is used twice in the whole set of trials. vary:
    * {object|action: {param: factor}} (VARY_PARAMS), each factor uniform in [1 - VARY, 1 + VARY]; obj is already
    * scaled by vary.object.size.
@@ -1189,7 +1269,7 @@
       const { family, robeFamily } = pickFamilies();
       const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily };
       const color = newColor(OBJECT_HSL[family]);
-      const floors = Object.fromEntries(SCENES.map((sc) => [sc, newColor(FLOOR_HSL)]));
+      const floor = newColor(FLOOR_HSL);
       const vary = Object.fromEntries(Object.entries(VARY_PARAMS).map(([a, ks]) => [
         a, Object.fromEntries(ks.map((k) => [k, 1 - VARY + 2 * VARY * varyRng()])),
       ]));
@@ -1197,7 +1277,7 @@
       const [w, h] = OBJECT_SHAPES.square.default_size;
       const obj = makeObject("square", color, w * vary.object.size, h * vary.object.size);
       obj.color_family = family;
-      out.push({ style, obj, floors, vary, jump: opts.jump || jump });
+      out.push({ style, obj, floor, vary, jump: opts.jump || jump });
     }
     return out;
   }
