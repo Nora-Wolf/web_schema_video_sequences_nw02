@@ -176,7 +176,7 @@ const CONFIG = {
     CUE_HTML: "<p>Remember the video you watched with <b>this alien</b>.</p>",
     // per test type: what to pay attention to (shown before the clip and with the question) and the question
     FOCUS_HTML: {
-      action: "<p>This time, pay attention to <b>the alien's action</b>: how it squashes the square.</p>",
+      action: "<p>This time, pay attention to <b>the alien's action</b>: how it reduces the height of the square.</p>",
       color: "<p>This time, pay attention to <b>the color of the object</b>.</p>",
     },
     QUESTION: {
