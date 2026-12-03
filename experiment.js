@@ -9,12 +9,15 @@
  *   ?PROLIFIC_PID=...  or  ?participant=...   participant ID, saved with the data
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
  *   ?alien=crimson     use one alien style (collar, trim, shape) for every trial; the robe colour is still random
- *   ?push=glide        push style in "1. Push": arms (default, feet planted) or glide (alien slides along)
- *   ?jump=slight       show one jump & squash variation in every trial (typical, slight, alternative or
- *                      inconsistent) instead of drawing it with CONFIG.JUMP_VARIATION_PROBS; for testing
- *   ?test_each=1       test mode: show each jump & squash variation once (see CONFIG.TEST_SHOW_EACH_VARIATION);
+ *   ?squash=slight     show one squash variation in every trial (typical, slight, alternative or
+ *                      inconsistent) instead of drawing it with CONFIG.SQUASH_VARIATION_PROBS; for testing
+ *   ?test_each=1       test mode: each squash variation in turn with the smallest variations, then the midpoint,
+ *                      then the largest (see CONFIG.TEST_SHOW_EACH_VARIATION);
  *                      ?test_each=0 turns it off even when the CONFIG switch is on
- *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
+ *   ?local=1           local test run (automatic when index.html is opened from this computer, i.e. file://
+ *                      or localhost): the consent step doesn't wait for the Qualtrics form, the data downloads
+ *                      as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA/Prolific.
+ *                      Combine with the test setting, e.g. ?test_each=1&local=1
  */
 
 // =============================================================================
@@ -23,20 +26,22 @@
 const CONFIG = {
   N_TRIALS: 4,
 
-  // Chance of each version of the "3. Jump & squash" scene, drawn independently for every trial.
+  // Chance of each version of the "3. Squash" scene, drawn independently for every trial.
   // These are relative weights, so they don't have to add up to 1 (e.g. 3/1/1/1 = 50%/16.7%/16.7%/16.7%).
-  // Set one to 0 to never show it. The version shown is saved in the data as jump_variation.
-  JUMP_VARIATION_PROBS: {
+  // Set one to 0 to never show it. The version shown is saved in the data as squash_variation.
+  SQUASH_VARIATION_PROBS: {
     typical: 0.25,      // jumps onto the square from a distance and squashes it flat
     slight: 0.25,       // takes a few steps closer, hops onto the square and squashes it flat
     alternative: 0.25,  // grabs the square by each end, lifts it and pulls the ends apart (wider and flatter)
     inconsistent: 0.25, // steps up to the square, grabs its side and tips it over towards the viewer
   },
 
-  // TEST SETTING. true = instead of drawing the jump & squash version at random, show each version once, in
-  // order (typical, slight, alternative, inconsistent), one per trial; the number of trials becomes 4 and
-  // JUMP_VARIATION_PROBS and ?jump= are ignored. Keep it false for real data collection. It can also be turned
-  // on for one visit with ?test_each=1 (or off with ?test_each=0) without editing this file. Saved as test_each.
+  // TEST SETTING. true = instead of random trials, show 12: for each squash version in turn (typical, slight,
+  // alternative, inconsistent), every variation (object size, push distance, toss height and distance, squash
+  // movement and amount, peel skin and speed, tentacle) at its smallest (-40%), then at the midpoint, then at its
+  // largest (+40%). Saved as variation_level = min / mid / max. N_TRIALS, SQUASH_VARIATION_PROBS and ?squash= are
+  // ignored. Keep it false for real data collection. It can also be turned on for one visit with ?test_each=1 (or
+  // off with ?test_each=0) without editing this file. Saved as test_each.
   TEST_SHOW_EACH_VARIATION: false,
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
@@ -83,19 +88,22 @@ const params = new URLSearchParams(window.location.search);
 const surveyCode = params.get("survey_code") || "";
 const participantId =
   surveyCode || params.get("PROLIFIC_PID") || params.get("participant") || Math.random().toString(36).slice(2, 10);
-const completionUrl = CONFIG.COMPLETION_URL.replaceAll("%SURVEY_CODE%", encodeURIComponent(surveyCode));
+// local test run: opened from this computer (file:// or a local server), or ?local=1
+const localRun =
+  params.get("local") === "1" || location.protocol === "file:" || ["localhost", "127.0.0.1", "[::1]"].includes(location.hostname);
+const completionUrl = localRun ? "" : CONFIG.COMPLETION_URL.replaceAll("%SURVEY_CODE%", encodeURIComponent(surveyCode));
 const seed = params.has("seed") ? Number(params.get("seed")) : Math.floor(Math.random() * 2 ** 31);
 const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("alien") : null;
-const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
-const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
-const jumpParam = AlienAnim.JUMP_VARIATIONS.includes(params.get("jump")) ? params.get("jump") : null;
+const saveLocally = localRun || !CONFIG.DATAPIPE_EXPERIMENT_ID;
+const squashParam = AlienAnim.SQUASH_VARIATIONS.includes(params.get("squash")) ? params.get("squash") : null;
 const testEach = params.has("test_each") ? params.get("test_each") === "1" : CONFIG.TEST_SHOW_EACH_VARIATION;
-const nTrials = testEach ? AlienAnim.JUMP_VARIATIONS.length : CONFIG.N_TRIALS;
-const trials = AlienAnim.randomTrials(nTrials, seed, alienParam, {
-  jumpProbs: CONFIG.JUMP_VARIATION_PROBS,
-  jump: jumpParam,
-  jumpEach: testEach,
+// test mode: no random trials, just the 12 test sequences (each squash variation x smallest / midpoint / largest)
+const trials = AlienAnim.randomTrials(testEach ? 0 : CONFIG.N_TRIALS, seed, alienParam, {
+  squashProbs: CONFIG.SQUASH_VARIATION_PROBS,
+  squash: squashParam,
+  levels: testEach ? ["min", "mid", "max"] : [],
 });
+const nTrials = trials.length;
 
 const jsPsych = initJsPsych({
   on_finish: () => {
@@ -106,8 +114,8 @@ jsPsych.data.addProperties({
   participant_id: participantId,
   survey_code: surveyCode,
   seed,
-  push_style: pushStyle,
   test_each: testEach,
+  local_run: localRun,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
   user_agent: navigator.userAgent,
@@ -121,7 +129,7 @@ const objectInfo = (obj) => ({ object_shape: obj.name, object_color: obj.color, 
 // data columns for the floor colour (the same in every scene) and its colour family
 const floorInfo = (floor, family) => ({ floor_color: floor, floor_color_family: family });
 // data columns for the variation factors (1 = the default look): object_size, push_dist, toss_height, toss_dist,
-// jump_height, jump_squash, peel_skin, peel_speed, end_antenna
+// squash_motion, squash_amount, peel_skin, peel_speed, end_antenna
 const varyInfo = (vary) =>
   Object.fromEntries(Object.keys(vary).flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
 
@@ -140,16 +148,17 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, obj, floor, floor_family, vary, jump } = trials[trial.trial_index];
+    const { style, obj, floor, floor_family, vary, squash, level } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { push: pushStyle, floor, vary, jump }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, obj, { floor, vary, squash }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
         robe_color: style.robe,
         robe_color_family: style.robe_family,
-        jump_variation: jump,
+        squash_variation: squash,
+        variation_level: level,
         ...objectInfo(obj),
         ...floorInfo(floor, floor_family),
         ...varyInfo(vary),
@@ -180,7 +189,7 @@ const consentCode = async () => {
   return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("").slice(0, 6).toUpperCase();
 };
 let consentOpenedAt = null;
-let consentSignal = null; // "page" (flag from consent_done.html) or "code" (typed in)
+let consentSignal = null; // "page" (flag from consent_done.html), "code" (typed in) or "local" (local test run)
 
 timeline.push({
   type: jsPsychHtmlButtonResponse,
@@ -217,6 +226,12 @@ timeline.push({
     };
     const check = () => { if (readConsentFlag()) unlock("page"); };
     const onStorage = (ev) => { if (ev.key === consentKey) check(); };
+    // local test run: the Qualtrics form redirects to the live site, which can't reach this page, so don't wait
+    if (localRun) {
+      unlock("local");
+      wait.innerHTML = "<b>Local test run: the consent form check is skipped.</b>";
+      return;
+    }
     window.addEventListener("storage", onStorage);
     timer = setInterval(check, 1000);
     check(); // already submitted (e.g. this page was reloaded)
@@ -247,7 +262,7 @@ timeline.push({
 });
 
 trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<p>Animation ${i + 1} of ${nTrials}</p>`,
@@ -266,7 +281,9 @@ trials.forEach((spec, i) => {
 if (saveLocally) {
   timeline.push({
     type: jsPsychHtmlButtonResponse,
-    stimulus: "<p>Test mode: no DataPipe ID is set, so the data will download to this computer as a CSV.</p>",
+    stimulus: localRun
+      ? "<p>Local test run: the data will download to this computer as a CSV (nothing is sent to DataPipe).</p>"
+      : "<p>Test mode: no DataPipe ID is set, so the data will download to this computer as a CSV.</p>",
     choices: ["Download data"],
     on_finish: () => jsPsych.data.get().localSave("csv", `alien_actions_${participantId}.csv`),
   });

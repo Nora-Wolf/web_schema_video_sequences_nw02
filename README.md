@@ -12,13 +12,18 @@ saved with the data, so any session can be replayed.
 | `consent_done.html` | Page the Qualtrics consent form redirects to; it unlocks "I agree" in the study tab |
 
 ## Try it locally
-Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, `?push=glide`
-switches back to the original gliding push, and `?jump=slight` (or typical, alternative, inconsistent) shows one
-jump & squash variation in every trial.
-**Test setting:** `?test_each=1` (or `TEST_SHOW_EACH_VARIATION: true` in `CONFIG`) shows each jump & squash
-variation once, in order, instead of picking them at random; `?test_each=0` turns it off. Keep the CONFIG switch
+Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, and `?squash=slight` (or typical, alternative, inconsistent) shows one
+squash variation in every trial.
+**Test setting:** `?test_each=1` (or `TEST_SHOW_EACH_VARIATION: true` in `CONFIG`) shows 12 animations instead of
+random ones: for each squash variation in turn, every variation (object size, movement distances, heights, speeds,
+etc.) at its smallest, then at the midpoint, then at its largest (data column `variation_level`: min / mid /
+max); `?test_each=0` turns it off. Keep the CONFIG switch
 `false` when collecting data.
-With no DataPipe ID set, the data downloads as a CSV at the end.
+Opened from this computer (file:// or localhost), the study runs as a **local test run**: the consent step
+doesn't wait for the Qualtrics form (its redirect goes to the live site, which can't reach a local copy), the data
+downloads as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA. So the test setting
+works locally too: open `index.html?test_each=1`. Add `?local=1` to get the same behaviour on the live site.
+The data column `local_run` marks these sessions.
 
 ## Before you collect data
 1. Replace `RESPONSE_PROMPT` with your real question.
