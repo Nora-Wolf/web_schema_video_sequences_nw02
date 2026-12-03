@@ -7,7 +7,7 @@
  *   1. Push            - standing behind the square, puts both hands on its side, pushes it back and forth (2x)
  *                                                                [varies: push distance]
  *   2. Toss            - picks the square up where it is, steps back with it, winds up and throws it; it lands
- *                        on the ground to the right              [varies: throw height]
+ *                        on the ground to the right              [varies: throw height, throw distance]
  *   3. Jump & squash   - one of four variations per trial (chances: JUMP_VARIATION_PROBS, or
  *                        CONFIG.JUMP_VARIATION_PROBS in experiment.js); each leaves it equally flat:
  *        typical      - jumps onto the square from where it threw it, squashes it flat and hops down behind it
@@ -18,17 +18,18 @@
  *                                                                [varies: jump height, squash amount]
  *   4. Peel            - steps up to the squashed square, puts both hands on its side, lifts it, peels the
  *                        whole skin (front face included) off from left to right, and drops the skin on the
- *                        ground                                  [varies: skin thickness]
+ *                        ground                                  [varies: skin thickness, peel speed]
  *   The square's size also varies (once per trial, the same in every scene).
- *   Each varied value is drawn per trial, uniform within +/-20% of the current value (VARY).
+ *   Each varied value is drawn per trial, independently of the others, uniform within +/-20% of the current
+ *   value (VARY).
  *   The square is a random shade of a random colour family (red, orange, yellow, green, blue, purple); the
- *   alien's robe is a random shade of a different family; the floor is a random pastel; no exact colour
- *   ever repeats.
+ *   alien's robe is a random shade of a second family and the floor a random pastel of a third (no family twice
+ *   in a trial); no exact shade ever repeats in the experiment (object, robe or floor).
  * Then, not an action:
  *   End result         - places the peeled square it is holding across its neck (one end in each hand), lets
  *                        go with the near hand so the front drapes down like a scarf, bends the other end round
  *                        the back of its neck with the far hand; the tentacle on top of its head grows; then a
- *                        little cheer (arms raised, two small hops).
+ *                        little cheer (arms raised, two small hops).   [varies: how much the tentacle grows]
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
@@ -36,7 +37,7 @@
  *   ALIENS, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   JUMP_VARIATIONS, JUMP_VARIATION_PROBS
  *   makeObject(shape, color)            -> one object
- *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, vary, jump}, ...]; floor = floor colour
+ *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, floor_family, vary, jump}, ...]; floor = floor colour
  *                                          (the same in every scene), vary = {object|action: {param: factor}},
  *                                          jump = jump variation; opts = {jumpProbs, jump}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
@@ -81,7 +82,8 @@
   // Colours are drawn at random (see randomTrials): hue, saturation and lightness each uniform in these ranges.
   // The object gets a random colour family (primary + secondary colours), and any shade within that family's
   // ranges. Lightness is set per family so each still reads as its
-  // colour (e.g. dark yellow would look olive). Floors get pastel / lighter shades of any hue.
+  // colour (e.g. dark yellow would look olive). The floor gets a pastel of its family: the family's hue range,
+  // with FLOOR_HSL's saturation and lightness.
   const OBJECT_HSL = {
     red: { h: [-8, 8], s: [0.6, 0.9], l: [0.3, 0.45] },
     orange: { h: [20, 34], s: [0.8, 1], l: [0.42, 0.55] },
@@ -94,12 +96,15 @@
   // The alien's robe gets a random shade (same ranges) of a family other than the object's; the back of
   // the robe / far sleeve is the same shade with lightness scaled by ROBE_BACK_L.
   const ROBE_BACK_L = 0.82;
-  const FLOOR_HSL = { h: [0, 360], s: [0.4, 0.8], l: [0.82, 0.92] };
+  const FLOOR_HSL = { s: [0.4, 0.8], l: [0.8, 0.9] };
 
   // Per-trial variation: every factor is uniform in [1 - VARY, 1 + VARY], so the current look is the midpoint.
   // object.size scales the square (in every scene); the per-action ones are listed in buildTimeline.
   const VARY = 0.2;
-  const VARY_PARAMS = { object: ["size"], push: ["dist"], toss: ["height"], jump: ["height", "squash"], peel: ["skin"] };
+  const VARY_PARAMS = {
+    object: ["size"], push: ["dist"], toss: ["height", "dist"], jump: ["height", "squash"], peel: ["skin", "speed"],
+    end: ["antenna"],
+  };
   const NO_VARY = Object.fromEntries(Object.entries(VARY_PARAMS).map(([a, ks]) => [a, Object.fromEntries(ks.map((k) => [k, 1]))]));
 
   function makeObject(shape, color, width, height) {
@@ -121,7 +126,7 @@
   // ===========================================================================
   const SQUASH_AMOUNT = 0.6; // fraction of the square's height squashed away (it ends at 0.4 of its height)
   const FIG_X = 0.0;
-  const LAND_X = 1.9;
+  const PUSH_X = 1.9; // where the square stands for the push (and where the toss throws it to, by default)
   const PUSH_DIST = 0.6;
   const PUSH_REPS = 2;
   const SKIN = 0.04; // thickness of the peeled skin
@@ -520,13 +525,19 @@
    *   "arms"  - (default) feet stay planted; the arms (and a little body rock) push the object
    *   "glide" - alien and object slide together, feet gliding along the ground
    * vary: per-action factors (1 = the current look; see VARY_PARAMS and randomTrials). Object size is already
-   * in obj; the others are toss.height (peak of the throw), jump.height (peak of the jump), jump.squash
-   * (how much of the square is squashed away), push.dist (how far it is pushed) and peel.skin (skin thickness).
+   * in obj; the others, each drawn independently, are push.dist (how far it is pushed), toss.height (peak of the
+   * throw), toss.dist (how far it is thrown), jump.height (peak of the jump), jump.squash (how much of the square
+   * is squashed away), peel.skin (skin thickness), peel.speed (how fast the skin is peeled off) and end.antenna
+   * (how much the tentacle grows).
    * jumpVariation: which version of "3. Jump & squash" to show, one of JUMP_VARIATIONS (default "typical").
    */
   function buildTimeline(obj, pushStyle = "arms", vary = NO_VARY, jumpVariation = "typical") {
     if (!JUMP_VARIATIONS.includes(jumpVariation)) throw new Error(`unknown jump variation "${jumpVariation}"`);
     const V = (a, k) => vary?.[a]?.[k] ?? 1;
+    // where the tossed square lands (and stays for the jump & squash, peel and end result): toss.dist scales
+    // how far it is thrown, from where it leaves the hand, independently of how high (toss.height)
+    const throwFrom = held(FIG_X, 0, 0, 2.4, obj.height).obj_x;
+    const LAND_X = throwFrom + (PUSH_X - throwFrom) * V("toss", "dist");
     const Q = obj;                    // the square (pushed, tossed, squashed, peeled, worn)
     const hq = Q.height;
     const hs = Q.height * (1 - SQUASH_AMOUNT * V("jump", "squash")); // squashed square (all jump variations)
@@ -662,7 +673,7 @@
 
     // --- toss: pick the square up where the push left it (the alien is already there), step backwards
     // with it to FIG_X, then throw it
-    const ct = contact(Q, hq);
+    const ct = contact(Q, hq, PUSH_X);
     const pt = pickUp(ct, TOSS_Z);
     const carryBack = (u) => {
       const x = lerp(ct.behind, FIG_X, u), c = gait(-x, -ct.behind, -FIG_X).crouch;
@@ -702,19 +713,22 @@
     const stand = () => pose(LAND_X, hs, 0, 0.2, 0, ground(Q, hs));
 
     // --- push back and forth
-    const cp = contact(Q, hq);
+    const cp = contact(Q, hq, PUSH_X);
     const behind = cp.behind, lean = cp.lean;
+    // the same spot relative to the square once it has been thrown to LAND_X
+    const landBehind = behind + (LAND_X - PUSH_X);
     const hop_t = 0.6;
     // hop down off the squashed square, landing behind it
     const hopDown = (u) => {
-      const [x, y] = ballistic([LAND_X, hs], [behind, 0], hop_t, u * hop_t);
+      const [x, y] = ballistic([LAND_X, hs], [landBehind, 0], hop_t, u * hop_t);
       return pose(x, y, 0.15 + 0.25 * Math.sin(PI * u), lerp(0.2, 0.15, ease(u)), 0, ground(Q, hs));
     };
-    const bend = bendTo(cp, ground(Q, hq));
-    const pushed = (dd) => ({ obj: Q, obj_x: LAND_X + dd, obj_bottom: 0, obj_h: hq });
+    const atPush = groundAt(Q, hq, PUSH_X);
+    const bend = bendTo(cp, atPush);
+    const pushed = (dd) => ({ obj: Q, obj_x: PUSH_X + dd, obj_bottom: 0, obj_h: hq });
     const plantedFeet = [[behind - 0.1, 0], [behind + 0.1, 0]];
     // "arms": feet planted, hips rock forward a little, torso lean + arm angle solved so the palms stay on the object's side
-    const reachPose = (dd) => sidePose(Q, hq, LAND_X + dd, behind + 0.4 * dd, plantedFeet, pushed(dd), [0, 1.5]);
+    const reachPose = (dd) => sidePose(Q, hq, PUSH_X + dd, behind + 0.4 * dd, plantedFeet, pushed(dd), [0, 1.5]);
     const slide = (d0, d1) => (u) => {
       const dd = lerp(d0, d1, ease(u));
       if (pushStyle === "arms") return reachPose(dd);
@@ -722,9 +736,9 @@
     };
     const straighten = (u) => {
       const e = ease(u), a = lerp(A, 0.15, e);
-      return pose(behind, 0, lerp(C, 0, e), a, lerp(lean, 0, e), { ...ground(Q, hq), ...cp.farBlend(a, 1 - e) });
+      return pose(behind, 0, lerp(C, 0, e), a, lerp(lean, 0, e), { ...atPush, ...cp.farBlend(a, 1 - e) });
     };
-    const done = () => pose(behind, 0, 0, 0.15, 0, ground(Q, hq));
+    const done = () => pose(behind, 0, 0, 0.15, 0, atPush);
 
     // ======================================================================
     // "3. Jump & squash": the four variations (JUMP_VARIATIONS); each leaves the square hs tall
@@ -733,7 +747,7 @@
     // typical & slight: once on top, squash it, then hop down behind it
     const squashSegs = [
       [0.3, jump, squash], [0.5, jump, recover], [0.8, jump, stand],
-      [hop_t, jump, hopDown], [0.4, jump, () => pose(behind, 0, 0, 0.15, 0, ground(Q, hs))],
+      [hop_t, jump, hopDown], [0.4, jump, () => pose(landBehind, 0, 0, 0.15, 0, ground(Q, hs))],
     ];
 
     // slight: stop where the typical jump starts, take a few steps closer, then a small hop up onto the square.
@@ -861,7 +875,7 @@
       ],
     }[jumpVariation];
     // where each variation leaves the alien standing
-    const jumpEndX = { typical: behind, slight: behind, alternative: LAND_X, inconsistent: qx }[jumpVariation];
+    const jumpEndX = { typical: landBehind, slight: landBehind, alternative: LAND_X, inconsistent: qx }[jumpVariation];
 
     // --- pick up the squashed square, then peel off the whole skin. It is where and as the jump & squash left
     // it: hs tall, and wider if the "alternative" variation pulled it out (it stays centred on LAND_X).
@@ -950,7 +964,8 @@
     const SCARF_Z = HELD_Z;    // as held in the peel: behind the near arm, in front of the head (below the eyes
                                // and mouth, which it never reaches)
     const SCARF_BACK_Z = 3.04; // the part behind the neck: behind the body and the far arm
-    const ANTENNA_GROWN = 2.2; // the tentacle's stalk grows to this many times its usual length
+    // the tentacle's stalk grows to this many times its usual length (end.antenna scales how much it grows)
+    const ANTENNA_GROWN = 1 + 1.2 * V("end", "antenna");
     const Lp = makeObject("square", flesh, Qs.width - 2 * LAYER, hs - 2 * LAYER); // the peeled square
     const ih = Lp.height;
     const ex = bx;
@@ -1064,7 +1079,7 @@
       // (after the "alternative" variation the alien steps back out from behind the square)
       stepTo(peel, jumpEndX, bx, { ...groundAt(Qs, hs, PEEL_X), ...(jumpVariation === "alternative" ? { obj_z: BOX_FRONT_Z } : {}) }),
       [0.5, peel, bendDown], [0.3, peel, cl.touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
-      [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
+      [0.5, peel, reachPeel], [2.2 / V("peel", "speed"), peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
       ...endSegs,
     ];
   }
@@ -1205,13 +1220,14 @@
   }
 
   /**
-   * n trials of {style, obj, floor, vary, jump}. Aliens, colours, variation and jump variation each have their
-   * own random stream. Colours: the object (a square) gets a random colour family (COLOR_FAMILIES), stored as
-   * obj.color_family; hue, saturation and lightness uniform within that family's OBJECT_HSL ranges
-   * (floor: FLOOR_HSL). style is a copy of the alien style with its robe / robe_back recoloured in a different
-   * family (style.robe_family). No exact colour is used twice in the whole set of trials. vary:
-   * {object|action: {param: factor}} (VARY_PARAMS), each factor uniform in [1 - VARY, 1 + VARY]; obj is already
-   * scaled by vary.object.size.
+   * n trials of {style, obj, floor, floor_family, vary, jump}. Aliens, colours, variation and jump variation each
+   * have their own random stream. Colours: each trial draws three different colour families (COLOR_FAMILIES):
+   * one for the object (a square; obj.color_family), one for the robe (style.robe_family; style is a copy of the
+   * alien style with its robe / robe_back recoloured) and one for the floor (floor_family). Hue, saturation and
+   * lightness are uniform within the family's OBJECT_HSL ranges (floor: the family's hue range, with FLOOR_HSL's
+   * saturation and lightness). No exact shade is used twice in the whole set of trials. vary:
+   * {object|action: {param: factor}} (VARY_PARAMS), each factor drawn independently, uniform in
+   * [1 - VARY, 1 + VARY]; obj is already scaled by vary.object.size.
    * jump: the jump & squash variation, drawn independently per trial with chances opts.jumpProbs
    * ({typical, slight, alternative, inconsistent} relative weights; default JUMP_VARIATION_PROBS), or opts.jump
    * for every trial.
@@ -1254,22 +1270,22 @@
       used.add(back);
       return { robe, robe_back: back };
     };
-    // different colour families for the object and the robe: partial Fisher-Yates shuffle of COLOR_FAMILIES
+    // three different colour families, for the object, the robe and the floor: partial Fisher-Yates shuffle
     const pickFamilies = () => {
       const fams = COLOR_FAMILIES.slice();
-      for (let j = 0; j < 2; j++) {
+      for (let j = 0; j < 3; j++) {
         const k = j + Math.floor(colorRng() * (fams.length - j));
         [fams[j], fams[k]] = [fams[k], fams[j]];
       }
-      return { family: fams[0], robeFamily: fams[1] };
+      return { family: fams[0], robeFamily: fams[1], floorFamily: fams[2] };
     };
     const out = [];
     for (let i = 0; i < n; i++) {
       const base = alienName ? ALIENS_BY_NAME[alienName] : choice(ALIENS);
-      const { family, robeFamily } = pickFamilies();
+      const { family, robeFamily, floorFamily } = pickFamilies();
       const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily };
       const color = newColor(OBJECT_HSL[family]);
-      const floor = newColor(FLOOR_HSL);
+      const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
       const vary = Object.fromEntries(Object.entries(VARY_PARAMS).map(([a, ks]) => [
         a, Object.fromEntries(ks.map((k) => [k, 1 - VARY + 2 * VARY * varyRng()])),
       ]));
@@ -1277,7 +1293,7 @@
       const [w, h] = OBJECT_SHAPES.square.default_size;
       const obj = makeObject("square", color, w * vary.object.size, h * vary.object.size);
       obj.color_family = family;
-      out.push({ style, obj, floor, vary, jump: opts.jump || jump });
+      out.push({ style, obj, floor, floor_family: floorFamily, vary, jump: opts.jump || jump });
     }
     return out;
   }

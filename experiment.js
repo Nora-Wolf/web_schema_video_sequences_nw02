@@ -106,9 +106,10 @@ jsPsych.data.addProperties({
 // =============================================================================
 // data columns for the trial's object (the same one in every scene): object_shape, object_color, object_color_family
 const objectInfo = (obj) => ({ object_shape: obj.name, object_color: obj.color, object_color_family: obj.color_family });
-// data column for the floor colour (the same in every scene)
-const floorInfo = (floor) => ({ floor_color: floor });
-// data columns for the variation factors (1 = the default look): object_size, push_dist, toss_height, jump_squash, ...
+// data columns for the floor colour (the same in every scene) and its colour family
+const floorInfo = (floor, family) => ({ floor_color: floor, floor_color_family: family });
+// data columns for the variation factors (1 = the default look): object_size, push_dist, toss_height, toss_dist,
+// jump_height, jump_squash, peel_skin, peel_speed, end_antenna
 const varyInfo = (vary) =>
   Object.fromEntries(Object.keys(vary).flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
 
@@ -127,7 +128,7 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, obj, floor, vary, jump } = trials[trial.trial_index];
+    const { style, obj, floor, floor_family, vary, jump } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
     AlienAnim.play(canvas, style, obj, { push: pushStyle, floor, vary, jump }).then(({ duration_s, frames }) => {
@@ -138,7 +139,7 @@ class AlienAnimationPlugin {
         robe_color_family: style.robe_family,
         jump_variation: jump,
         ...objectInfo(obj),
-        ...floorInfo(floor),
+        ...floorInfo(floor, floor_family),
         ...varyInfo(vary),
         animation_duration_s: Math.round(duration_s * 1000) / 1000,
         animation_frames: frames,
@@ -234,7 +235,7 @@ timeline.push({
 });
 
 trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.obj), ...floorInfo(spec.floor), ...varyInfo(spec.vary) };
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<p>Animation ${i + 1} of ${CONFIG.N_TRIALS}</p>`,
