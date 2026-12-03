@@ -74,7 +74,8 @@ The data column `local_run` marks these sessions.
 In these test runs (and with `?test_each=1`), each "Animation N of M" page also has a **Skip to the memory test**
 button that skips the rest of that block's animations (data column `skipped_to_memory_test`), and the memory test's
 start page and each "Memory test N of M" page have a **Skip the rest of this memory test** button that skips the rest
-of that block's memory test (data column `skipped_memory_test`). Real participants don't see them.
+of that block's memory test (data column `skipped_memory_test`), and the free recall start page has a **Skip the
+free recall** button (data column `skipped_free_recall`). Real participants don't see them.
 
 ## Computers only
 Phones and tablets see a "please use a computer" message before the consent form and can't go on; nothing is saved

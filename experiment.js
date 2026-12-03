@@ -698,11 +698,12 @@ const round3 = (v) => Math.round(v * 1000) / 1000;
 
 // Test runs only (?test_each=1 or a local test run): a second button on each "Animation N of M" page jumps
 // straight to this block's memory tests; the block's remaining animations are skipped. Likewise a second button on
-// the memory test's start page and on each "Memory test N of M" page skips the rest of that block's memory test.
-// Real participants never see them.
+// the memory test's start page and on each "Memory test N of M" page skips the rest of that block's memory test,
+// and one on the free recall start page skips that block's free recall. Real participants never see them.
 const canSkip = testEach || localRun;
 const videosSkipped = Array(nBlocks).fill(false);
 const memorySkipped = Array(nBlocks).fill(false);
+const recallSkipped = Array(nBlocks).fill(false);
 const SKIP_MEMORY_LABEL = "Skip the rest of this memory test (test only)";
 
 // ---- saving to DataPipe (see CONFIG.DATAPIPE_EXPERIMENT_ID) ----
@@ -778,9 +779,12 @@ for (let b = 1; b <= nBlocks; b++) {
     timeline.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: `<div class="study-text">${CONFIG.FREE_RECALL.INSTRUCTIONS_HTML}</div>${alienHtml("recall-alien-intro")}`,
-      choices: ["Start"],
+      choices: canSkip ? ["Start", "Skip the free recall (test only)"] : ["Start"],
       data: { ...recallInfo, phase: "free_recall_instructions" },
       on_load: () => AlienAnim.drawAlien(document.getElementById("recall-alien-intro"), alien),
+      on_finish: (d) => {
+        if (d.response === 1) recallSkipped[b - 1] = d.skipped_free_recall = true;
+      },
     });
     const boxes = [...Array(CONFIG.FREE_RECALL.N_STEPS).keys()].map((k) =>
       `<label class="recall-step"><b>Step ${k + 1}</b><textarea name="step_${k + 1}" rows="7" required></textarea></label>`).join("");
@@ -789,7 +793,7 @@ for (let b = 1; b <= nBlocks; b++) {
     const checkLength = (ta) => {
       ta.setCustomValidity(ta.value.trim().length >= CONFIG.FREE_RECALL.MIN_CHARS ? "" : CONFIG.FREE_RECALL.TOO_SHORT_MESSAGE);
     };
-    timeline.push({
+    timeline.push({ conditional_function: () => !recallSkipped[b - 1], timeline: [{
       type: jsPsychSurveyHtmlForm,
       preamble: `<div class="study-text">${CONFIG.FREE_RECALL.PROMPT_HTML}</div>${alienHtml("recall-alien")}`,
       html: `<div class="recall-steps">${boxes}</div>`,
@@ -805,7 +809,7 @@ for (let b = 1; b <= nBlocks; b++) {
       on_finish: (d) => {
         for (let k = 1; k <= CONFIG.FREE_RECALL.N_STEPS; k++) d[`recall_step_${k}`] = (d.response[`step_${k}`] || "").trim();
       },
-    });
+    }] });
   }
 
   // ---- memory test on this block's sequences (CONFIG.MEMORY_TEST) ----
