@@ -31,7 +31,7 @@ button that skips the rest of that block's animations (data column `skipped_to_m
 After each block's animations, before the recognition test below, a free recall test (settings in
 `CONFIG.FREE_RECALL`): a new alien (one not in any video, a different one each block) and 5 text boxes, one per step,
 in which participants write what this alien should do, listing every option if a step has several. Rows with
-`phase = free_recall` hold the answers: `block`, `recall_alien`, `recall_step_1` ... `recall_step_5` (boxes may be empty).
+`phase = free_recall` hold the answers: `block`, `recall_alien`, `recall_step_1` ... `recall_step_5` (every box must be filled in).
 
 ## Memory test
 The sequences are split into `CONFIG.N_BLOCKS` blocks (3 blocks of 8 by default). After each block's animations comes a

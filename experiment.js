@@ -100,7 +100,7 @@ const CONFIG = {
   // FREE RECALL TEST, after each block of animations, before the recognition memory test (MEMORY_TEST): a new
   // alien (one not seen in any video, a different one each time) and N_STEPS text boxes, one per step, in which
   // participants write what this alien should do. First an instructions screen (INSTRUCTIONS_HTML + the alien),
-  // then the test screen (PROMPT_HTML, the alien, the boxes). The boxes may be left empty.
+  // then the test screen (PROMPT_HTML, the alien, the boxes). Every box must be filled in.
   // Saved with phase = "free_recall": block, recall_alien (style name), recall_robe_color, recall_step_1 ... _5.
   FREE_RECALL: {
     ENABLED: true,
@@ -508,7 +508,7 @@ for (let b = 1; b <= nBlocks; b++) {
       on_load: () => AlienAnim.drawAlien(document.getElementById("recall-alien-intro"), alien),
     });
     const boxes = [...Array(CONFIG.FREE_RECALL.N_STEPS).keys()].map((k) =>
-      `<label class="recall-step"><b>Step ${k + 1}</b><textarea name="step_${k + 1}" rows="7"></textarea></label>`).join("");
+      `<label class="recall-step"><b>Step ${k + 1}</b><textarea name="step_${k + 1}" rows="7" required></textarea></label>`).join("");
     timeline.push({
       type: jsPsychSurveyHtmlForm,
       preamble: `<div class="study-text">${CONFIG.FREE_RECALL.PROMPT_HTML}</div>${alienHtml("recall-alien")}`,
