@@ -30,8 +30,8 @@
  *   at -40% (smallest), then at the midpoint, then at +40% (largest; all at the full +40%, nothing lowered) -- see
  *   VARY_LEVELS.
  *   The square is a random shade of a random colour family (red, orange, yellow, green, blue, purple); the
- *   alien's robe is a random shade of a second family and the floor a random pastel of a third (no family twice
- *   in a trial); no exact shade ever repeats in the experiment (object, robe or floor).
+ *   alien's robe is a random shade of a second family (never the same family in a trial); no exact shade ever
+ *   repeats in the experiment (object or robe). The floor is white.
  * Then, not an action:
  *   End result         - places the peeled square it is holding across the front of its neck with its near
  *                        (left) hand, moves that hand forward to the square's front end and pushes it back round
@@ -47,13 +47,14 @@
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
- *   ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+ *   ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS
  *   makeObject(shape, color)            -> one object
- *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, floor_family, vary, squash, level}, ...]; floor =
- *                                          floor colour (the same in every scene), vary = {object|action: {param:
+ *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, vary, squash, level}, ...]; floor =
+ *                                          floor colour (white), vary = {object|action: {param:
  *                                          factor}}, squash = squash variation, level = "min"/"mid"/"max" for the test
- *                                          sequences from opts.levels, else ""; opts = {squashProbs, squashExact,
+ *                                          sequences from opts.levels, else ""; the array's extraAliens property
+ *                                          holds opts.extraAliens more alien styles; opts = {extraAliens, squashProbs, squashExact,
  *                                          squash, squashEach, levels}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
  *                                          opts = {push, floor, vary, squash, scenes}; scenes (optional, e.g.
@@ -63,7 +64,7 @@
  *                                          squash}): the squashed square with the alien standing beside it, i.e.
  *                                          the moment the alien has stepped up to it for the peel (after the
  *                                          "alternative" variation it steps back out from in front of the square,
- *                                          so it doesn't hide it); the memory test's height probes use it
+ *                                          so it doesn't hide it); not used by the study at the moment
  *   mulberry32(seed), hslHex(h, s, l)   -> seeded random numbers / colour helper (used by experiment.js)
  */
 (function (global) {
@@ -105,8 +106,7 @@
   // Colours are drawn at random (see randomTrials): hue, saturation and lightness each uniform in these ranges.
   // The object gets a random colour family (primary + secondary colours), and any shade within that family's
   // ranges. Lightness is set per family so each still reads as its
-  // colour (e.g. dark yellow would look olive). The floor gets a pastel of its family: the family's hue range,
-  // with FLOOR_HSL's saturation and lightness.
+  // colour (e.g. dark yellow would look olive). The floor is white (GROUND).
   const OBJECT_HSL = {
     red: { h: [-8, 8], s: [0.6, 0.9], l: [0.3, 0.45] },
     orange: { h: [20, 34], s: [0.8, 1], l: [0.42, 0.55] },
@@ -119,7 +119,6 @@
   // The alien's robe gets a random shade (same ranges) of a family other than the object's; the back of
   // the robe / far sleeve is the same shade with lightness scaled by ROBE_BACK_L.
   const ROBE_BACK_L = 0.82;
-  const FLOOR_HSL = { s: [0.4, 0.8], l: [0.8, 0.9] };
   // Per-trial face size: the head's width (style.face_w) and length (style.face_h) are each scaled by a factor
   // uniform in [1 - FACE_VARY, 1 + FACE_VARY].
   const FACE_VARY = 0.1;
@@ -175,7 +174,7 @@
   const PUSH = { dist: 0.35, dur: 0.7 };
   const GRAVITY = 9.8;
   const INK = "#1a1a1a";
-  const GROUND = "#d9d7d0";
+  const GROUND = "#ffffff";
 
   const THIGH = 0.5, SHIN = 0.5;
   const TORSO = 0.8, ARM = 0.8, NECK = 0.06, HEAD_R = 0.2;
@@ -1538,12 +1537,11 @@
   }
 
   /**
-   * n trials of {style, obj, floor, floor_family, vary, squash, level}. Aliens, colours, variation and squash variation each
-   * have their own random stream. Colours: each trial draws three different colour families (COLOR_FAMILIES):
-   * one for the object (a square; obj.color_family), one for the robe (style.robe_family; style is a copy of the
-   * alien style with its robe / robe_back recoloured) and one for the floor (floor_family). Hue, saturation and
-   * lightness are uniform within the family's OBJECT_HSL ranges (floor: the family's hue range, with FLOOR_HSL's
-   * saturation and lightness). No exact shade is used twice in the whole set of trials. style.face_w / face_h:
+   * n trials of {style, obj, floor, vary, squash, level}. Aliens, colours, variation and squash variation each
+   * have their own random stream. Colours: each trial draws two different colour families (COLOR_FAMILIES):
+   * one for the object (a square; obj.color_family) and one for the robe (style.robe_family; style is a copy of the
+   * alien style with its robe / robe_back recoloured). Hue, saturation and lightness are uniform within the
+   * family's OBJECT_HSL ranges. floor is always GROUND (white). No exact shade is used twice in the whole set of trials. style.face_w / face_h:
    * the face's width / length factors, each uniform in [1 - FACE_VARY, 1 + FACE_VARY] (own random stream). vary:
    * {object|action: {param: factor}} (VARY_PARAMS), each factor drawn independently, uniform in
    * [1 - VARY, 1 + VARY]; obj is already scaled by vary.object.size. A draw that would take any part of the
@@ -1561,6 +1559,9 @@
    * take the animation off the stage (it doesn't with the current stage; this is a safeguard for later changes),
    * squash.motion is lowered in 0.01 steps until it fits, all other factors
    * staying at the level.
+   * opts.extraAliens = k: also draws k more alien styles after all the trials (the same way, so they look
+   * different from every alien in the trials and from each other), returned as the array's extraAliens property
+   * (the study shows them in its free recall tests). Drawn last, so the trials don't change.
    */
   function randomTrials(n, seed, alienName, opts = {}) {
     const rng = mulberry32(seed);
@@ -1633,29 +1634,29 @@
       used.add(back);
       return { robe, robe_back: back };
     };
-    // three different colour families, for the object, the robe and the floor: partial Fisher-Yates shuffle
+    // two different colour families, for the object and the robe: partial Fisher-Yates shuffle
     // The robe family is redrawn if this alien style already had it (while it still has unused families).
     const pickFamilies = (styleName) => {
       const had = (robeFamiliesUsed[styleName] ||= new Set());
       let fams;
       for (let tries = 0; tries < 100; tries++) {
         fams = COLOR_FAMILIES.slice();
-        for (let j = 0; j < 3; j++) {
+        for (let j = 0; j < 2; j++) {
           const k = j + Math.floor(colorRng() * (fams.length - j));
           [fams[j], fams[k]] = [fams[k], fams[j]];
         }
         if (!had.has(fams[1]) || had.size >= COLOR_FAMILIES.length) break;
       }
       had.add(fams[1]);
-      return { family: fams[0], robeFamily: fams[1], floorFamily: fams[2] };
+      return { family: fams[0], robeFamily: fams[1] };
     };
     const out = [];
     for (let i = 0; i < n; i++) {
       const base = nextAlien();
-      const { family, robeFamily, floorFamily } = pickFamilies(base.name);
+      const { family, robeFamily } = pickFamilies(base.name);
       const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() };
       const color = newColor(OBJECT_HSL[family]);
-      const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
+      const floor = GROUND;
       const variation = pickSquash(); // drawn even when opts.squash is set, so the other trials' draws don't change
       const fixed = opts.squashEach ? SQUASH_VARIATIONS[i % SQUASH_VARIATIONS.length] : opts.squash;
       // variation: redrawn until the whole animation stays on stage (a safeguard; the stage fits every combination)
@@ -1669,17 +1670,17 @@
         if (onStage(style, obj, vary, fixed || variation)) break;
       }
       obj.color_family = family;
-      out.push({ style, obj, floor, floor_family: floorFamily, vary, squash: fixed || variation, level: "" });
+      out.push({ style, obj, floor, vary, squash: fixed || variation, level: "" });
     }
     // test sequences: each squash variation in turn, at every level (drawn after the n trials, so those don't change)
     for (const variation of SQUASH_VARIATIONS) for (const level of opts.levels || []) {
       if (!(level in VARY_LEVELS)) throw new Error(`unknown variation level "${level}"`);
       const f = VARY_LEVELS[level];
       const base = nextAlien();
-      const { family, robeFamily, floorFamily } = pickFamilies(base.name);
+      const { family, robeFamily } = pickFamilies(base.name);
       const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() };
       const color = newColor(OBJECT_HSL[family]);
-      const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
+      const floor = GROUND;
       const [w, h] = OBJECT_SHAPES.square.default_size;
       const vary = fixedVary(f);
       const obj = makeObject("square", color, w * f, h * f);
@@ -1687,13 +1688,19 @@
         vary.squash.motion = Math.max(1, Math.round((vary.squash.motion - 0.01) * 100) / 100);
       }
       obj.color_family = family;
-      out.push({ style, obj, floor, floor_family: floorFamily, vary, squash: variation, level });
+      out.push({ style, obj, floor, vary, squash: variation, level });
+    }
+    out.extraAliens = [];
+    for (let i = 0; i < (opts.extraAliens || 0); i++) {
+      const base = nextAlien();
+      const { robeFamily } = pickFamilies(base.name);
+      out.extraAliens.push({ ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() });
     }
     return out;
   }
 
   global.AlienAnim = {
-    ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+    ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
     SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS,
     makeObject, randomTrials, play, drawAlien, drawSquashResult, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
     setupCanvas, drawFrame, mulberry32, hslHex,
