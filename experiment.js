@@ -697,9 +697,13 @@ const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace
 const round3 = (v) => Math.round(v * 1000) / 1000;
 
 // Test runs only (?test_each=1 or a local test run): a second button on each "Animation N of M" page jumps
-// straight to this block's memory tests; the block's remaining animations are skipped. Real participants never see it.
-const canSkipVideos = testEach || localRun;
+// straight to this block's memory tests; the block's remaining animations are skipped. Likewise a second button on
+// the memory test's start page and on each "Memory test N of M" page skips the rest of that block's memory test.
+// Real participants never see them.
+const canSkip = testEach || localRun;
 const videosSkipped = Array(nBlocks).fill(false);
+const memorySkipped = Array(nBlocks).fill(false);
+const SKIP_MEMORY_LABEL = "Skip the rest of this memory test (test only)";
 
 // ---- saving to DataPipe (see CONFIG.DATAPIPE_EXPERIMENT_ID) ----
 // The data so far is uploaded after each block's memory test, without making the participant wait, so the data of
@@ -755,7 +759,7 @@ for (let b = 1; b <= nBlocks; b++) {
         {
           type: jsPsychHtmlButtonResponse,
           stimulus: `<p>Animation ${i + 1} of ${nTrials}</p>`,
-          choices: canSkipVideos ? ["Play", "Skip to the memory test (test only)"] : ["Play"],
+          choices: canSkip ? ["Play", "Skip to the memory test (test only)"] : ["Play"],
           data: { ...info, phase: "ready" },
           on_finish: (d) => {
             if (d.response === 1) videosSkipped[b - 1] = d.skipped_to_memory_test = true;
@@ -810,8 +814,11 @@ for (let b = 1; b <= nBlocks; b++) {
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text">${b === 1 ? CONFIG.MEMORY_TEST.INSTRUCTIONS_HTML : CONFIG.MEMORY_TEST.AGAIN_HTML}</div>`,
-    choices: ["Start the memory test"],
+    choices: canSkip ? ["Start the memory test", SKIP_MEMORY_LABEL] : ["Start the memory test"],
     data: { phase: "memory_instructions", block: b },
+    on_finish: (d) => {
+      if (d.response === 1) memorySkipped[b - 1] = d.skipped_memory_test = true;
+    },
   });
   blockProbes.forEach(({ p, j }, k) => {
     const t = trials[p.trial_index];
@@ -830,17 +837,21 @@ for (let b = 1; b <= nBlocks; b++) {
       probe_squash_variation: p.squash, probe_object_color: p.obj.color, probe_object_color_family: p.obj.color_family,
       probe_squash_amount: round3(p.vary.squash.amount), probe_squash_motion: round3(p.vary.squash.motion),
     };
-    // the alien on its own, as the cue
-    timeline.push({
+    // the alien on its own, as the cue (in test runs, with a button that skips the rest of this memory test)
+    const probeTrials = [];
+    probeTrials.push({
       type: jsPsychHtmlButtonResponse,
-      stimulus: `<p>Memory test ${k + 1} of ${blockProbes.length}</p>${CONFIG.MEMORY_TEST.CUE_HTML}<canvas class="anim-canvas" id="alien-cue"></canvas>${CONFIG.MEMORY_TEST.FOCUS_HTML[p.type]}`,
-      choices: ["Play the clip"],
+      stimulus: `<p>Memory test ${k + 1} of ${blockProbes.length}</p>${CONFIG.MEMORY_TEST.CUE_HTML}<div class="alien-still"><canvas id="alien-cue"></canvas></div>${CONFIG.MEMORY_TEST.FOCUS_HTML[p.type]}`,
+      choices: canSkip ? ["Play the clip", SKIP_MEMORY_LABEL] : ["Play the clip"],
       data: { ...info, phase: "memory_cue" },
       on_load: () => AlienAnim.drawAlien(document.getElementById("alien-cue"), p.style, p.floor),
+      on_finish: (d) => {
+        if (d.response === 1) memorySkipped[b - 1] = d.skipped_memory_test = true;
+      },
     });
     // a clip of the squash scene, then the question
-    timeline.push({ type: AlienAnimationPlugin, trial_index: p.trial_index, probe_index: j, data: { ...info, phase: "memory_clip" } });
-    timeline.push({
+    probeTrials.push({ type: AlienAnimationPlugin, trial_index: p.trial_index, probe_index: j, data: { ...info, phase: "memory_clip" } });
+    probeTrials.push({
       type: jsPsychHtmlButtonResponse,
       stimulus: `${CONFIG.MEMORY_TEST.FOCUS_HTML[p.type]}<p><b>${escapeHtml(CONFIG.MEMORY_TEST.QUESTION[p.type])}</b></p>`,
       choices: [CONFIG.MEMORY_TEST.YES, CONFIG.MEMORY_TEST.NO],
@@ -852,6 +863,11 @@ for (let b = 1; b <= nBlocks; b++) {
           ? (d.said_same ? "hit" : "miss")
           : (d.said_same ? "false_alarm" : "correct_rejection");
       },
+    });
+    const notSkipped = () => !memorySkipped[b - 1];
+    timeline.push({
+      conditional_function: notSkipped,
+      timeline: [probeTrials[0], { timeline: probeTrials.slice(1), conditional_function: notSkipped }],
     });
   });
 }

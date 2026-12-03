@@ -4,10 +4,52 @@ An animated alien actions study, run in the browser as a [jsPsych](https://www.j
 Each participant gets their own random alien/object/colour pairings, drawn from a seed that is
 saved with the data, so any session can be replayed.
 
-Each participant is assigned **version A** (the four squash variations 25% each) or **version B** (50% typical,
-the other three 16.7% each) at random from their participant ID, so the same ID always gets the same version.
-The proportions are `VERSIONS` in the `CONFIG` block; the version is saved as `version`. Add `?version=A` or
-`?version=B` to the URL to force one when testing.
+## Study design at a glance
+
+**Question.** Participants learn a "script" for what aliens do with an object, where one step comes in an expected
+form and in less expected forms. Do people remember the step differently depending on how far it departs from
+the expected form, and does that differ between memory for the action itself and memory for an unrelated
+detail (the object's colour)?
+
+**The sequence.** Every video shows an alien doing the same 4 steps with a coloured square, then an end result:
+1. **Push** – pushes the square back and forth.
+2. **Toss** – picks it up and throws it to the right.
+3. **Squash** – flattens it, in one of four **squash variations** (the manipulated step; the square ends equally flat in all four):
+   - *typical* – jumps onto the square from a distance and squashes it flat
+   - *slight* – takes a few steps closer, hops onto it and squashes it flat (same means, small change)
+   - *alternative* – grabs it by each end, lifts it and pulls the ends apart so it gets wider and flatter (different means, same result)
+   - *inconsistent* – grabs its side and tips it over towards the viewer
+4. **Peel** – peels the skin off the squashed square.
+5. **End result** – wears the peeled square round its neck, its head tentacle grows and it cheers. After the
+   *inconsistent* variation instead, the tentacle droops and the alien looks sad (no cheer).
+
+Incidental features vary from video to video so no two look identical: the alien's style (24 styles, one per
+video), robe and object colours (different colour families, no shade repeated), the square's size, and push/toss/
+squash/peel distances, heights and speeds (each ±40%). Full detail is in the comment at the top of `animation.js`.
+
+**Between subjects: version A or B** (how often each squash variation is seen). Each participant is assigned
+**version A** (the four variations 25% each: 6/6/6/6 of 24) or **version B** (typical 50%, the other three 16.7%
+each: 12/4/4/4) at random from their participant ID, so the same ID always gets the same version. The proportions
+are `VERSIONS` in the `CONFIG` block; the version is saved as `version`. Add `?version=A` or `?version=B` to the URL
+to force one when testing.
+
+**Within subjects:** squash variation (4) × memory test type (action vs color). Each video is tested on one type.
+
+**Session flow** (computer only, full screen):
+1. Consent (Qualtrics form in a new tab) → full screen → 3 instruction screens.
+2. **3 blocks**, each: 8 videos → **free recall** (describe the 5 steps for a new, unseen alien, listing every
+   option for a step) → **recognition test** on that block's 8 videos (16 yes/no probes: a target and a lure per
+   video).
+3. **End-of-study questions** (1–7 scales, `PERCEPTION_QUESTIONS`): effort, memory-test difficulty, how confusing
+   the study was (with explanation), how clearly they understood the sequences (with explanation); then an open
+   comments box.
+4. Data saved to DataPipe/OSF, then redirect to SONA for credit.
+
+**Main measures.** Recognition: hits and false alarms per squash variation × test type (`phase = memory_test`,
+`memory_outcome`, `said_same`). Free recall: the text written for each step (`phase = free_recall`). Plus the
+end-of-study ratings and attention/device checks (see [Data saved](#data-saved)).
+
+The sections below give the details of each part.
 
 | File | What it is |
 |---|---|
@@ -30,7 +72,9 @@ downloads as a CSV at the end instead of going to DataPipe, and there's no redir
 works locally too: open `index.html?test_each=1`. Add `?local=1` to get the same behaviour on the live site.
 The data column `local_run` marks these sessions.
 In these test runs (and with `?test_each=1`), each "Animation N of M" page also has a **Skip to the memory test**
-button that skips the rest of that block's animations (data column `skipped_to_memory_test`). Real participants don't see it.
+button that skips the rest of that block's animations (data column `skipped_to_memory_test`), and the memory test's
+start page and each "Memory test N of M" page have a **Skip the rest of this memory test** button that skips the rest
+of that block's memory test (data column `skipped_memory_test`). Real participants don't see them.
 
 ## Computers only
 Phones and tablets see a "please use a computer" message before the consent form and can't go on; nothing is saved
@@ -46,9 +90,15 @@ question. Set `FULLSCREEN: false` to turn it off.
 
 ## Free recall test
 After each block's animations, before the recognition test below, a free recall test (settings in
-`CONFIG.FREE_RECALL`): a new alien (one not in any video, a different one each block) and 5 text boxes, one per step,
+`CONFIG.FREE_RECALL`): a new alien and 5 text boxes, one per step,
 in which participants write what this alien should do, listing every option if a step has several. Rows with
 `phase = free_recall` hold the answers: `block`, `recall_alien`, `recall_step_1` ... `recall_step_5` (every box needs at least `FREE_RECALL.MIN_CHARS` = 5 characters, not counting leading/trailing spaces).
+
+The recall aliens are 3 styles kept for this test only (`RECALL_ALIENS` in `animation.js`), so they never appear in a
+video. Each is a new combination of the features the video aliens have (trim colour, collar, robe shape, tentacle):
+`midnight-pointed-standard` (curly tentacle), `classic-wide` (fork) and `crimson-long` (curl). Each shares at most 2 of
+these 4 features with any video alien (video aliens share up to 3 with each other) and at most 1 with the other
+recall aliens. Each participant gets them in a random order, one per block, with a random robe colour.
 
 ## Memory test
 The sequences are split into `CONFIG.N_BLOCKS` blocks (3 blocks of 8 by default). After each block's animations comes a
@@ -65,6 +115,42 @@ feature and asks the question for that type (`QUESTION`). Rows with `phase = mem
 `probe_type` (target / lure), `memory_outcome` (hit / miss / false_alarm / correct_rejection), the studied
 values (`squash_variation`, `object_color`, `squash_amount`) and the probe's (`probe_...`).
 Every sequence has a different alien style while there are styles left (24), so each alien cues one sequence.
+
+### How many sequences, targets and lures: version A vs version B
+Every participant sees 24 sequences. Each sequence is tested on one type (action or color) and gives 2 probes: 1
+target and 1 lure. So each participant has 48 probes, 16 per block test: 24 targets and 24 lures, and 24 action
+probes and 24 color probes. The versions differ only in how the 24 sequences are split over the squash variations.
+
+**Per participant, whole study**
+
+| | Version A: sequences | Version A: targets / lures per type | Version B: sequences | Version B: targets / lures per type |
+|---|---|---|---|---|
+| typical | 6 (3 action, 3 color) | 3 / 3 | 12 (6 action, 6 color) | 6 / 6 |
+| slight | 6 (3 action, 3 color) | 3 / 3 | 4 (2 action, 2 color) | 2 / 2 |
+| alternative | 6 (3 action, 3 color) | 3 / 3 | 4 (2 action, 2 color) | 2 / 2 |
+| inconsistent | 6 (3 action, 3 color) | 3 / 3 | 4 (2 action, 2 color) | 2 / 2 |
+| **total** | 24 (12 action, 12 color) | 12 / 12 | 24 (12 action, 12 color) | 12 / 12 |
+
+"Targets / lures per type" is the count for each test type separately. For example, version A has 3 action targets
+and 3 action lures for typical, plus 3 color targets and 3 color lures for typical. In probes per variation, that is
+12 in version A (6 action + 6 color) and, in version B, 24 for typical and 8 for each of the others.
+
+**Per block (8 sequences, 16 probes)**
+- **Version A:** every block has 2 sequences of each variation, 1 tested on action and 1 on color. So every block's
+  test has, for each variation × type, 1 target and 1 lure.
+- **Version B:** every block has 4 typical sequences (2 action, 2 color: 2 targets and 2 lures of each type) and 4
+  rare ones. Each rare variation is in every block, 1 or 2 times: in each block one rare variation has 2 sequences (1
+  action, 1 color) and the other two have 1 each (tested on action in one block and on color in another). Over the
+  3 blocks each rare variation still adds up to 2 action and 2 color sequences.
+
+**What the lures show.** A color lure is the same clip with the square in a colour family the sequence didn't use
+(not the object's or the robe's). An action lure shows one of the other 3 squash variations, picked at random. In
+version B, most action lures are for typical sequences, so they show a rare variation. For a rare sequence, the lure
+shows typical 1/3 of the time.
+
+**For the analysis.** Version B's rare cells are small: 2 targets and 2 lures per variation × type per participant
+(version A: 3 and 3), so per-person hit and false-alarm rates can only be 0, .5 or 1. Trial-level models (e.g. mixed-
+effects logistic regression on `said_same`) suit this better than per-person rates or d′.
 
 ## Order of the videos and the memory tests
 Everything below is drawn from the participant's `seed` (saved with the data), so `?seed=<that number>` replays
@@ -185,6 +271,10 @@ just download one CSV at the end.
   `window_width/height`, `fullscreen`, `fullscreen_exit_count`, `fullscreen_off_ms` (left full screen).
 - **Animations** (`trial`, `memory_clip`): `mean_fps`, `max_frame_gap_ms` (over ~100 ms = visible stutter),
   `stimulus_width_px/height_px` (how big it was shown).
+- **End-of-study questions:** one row per question (`phase = perception`): `perception_item` (Effort,
+  Memory_Test_Difficulty, Study_Confusion, Sequence_Clarity), `perception_rating` (1–7; higher = more of what was
+  asked, so Sequence_Clarity is the only item where high is good) and `perception_explanation`; then
+  `additional_comments` (`phase = additional_comments`).
 - **Consent:** `consent_form_ms`, `consent_signal`, `qualtrics_response_id`, `consent_submitted_at`.
 - **Summary row** (`phase = summary`, last): `total_ms`, `end_time`, time on each part (`consent_ms`,
   `instructions_ms`, `block<b>_videos_ms`, `block<b>_free_recall_ms`, `block<b>_memory_test_ms`, `questions_ms`),

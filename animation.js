@@ -47,7 +47,7 @@
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
- *   ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+ *   ALIENS, RECALL_ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS
  *   makeObject(shape, color)            -> one object
  *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, vary, squash, level}, ...]; floor =
@@ -243,6 +243,12 @@
     robeStyle("mint", "#bfe3d0", "#a0c9b4", "#c0504d", "#3f5f7a", { collar: "pointed", flare: 0.3, length: 0.62, tentacle: "loop" }),
   ];
   const ROBE_BASES = Object.fromEntries(BASE_ALIENS.map((a) => [a.name, a]));
+  // a base style's trim colour with another collar, robe shape and tentacle
+  const combo = ([base, collar, shape, tentacle]) => {
+    const b = ROBE_BASES[base];
+    const name = `${base}-${collar === b.collar ? "" : collar + "-"}${shape}`;
+    return robeStyle(name, b.robe, b.robe_back, b.trim, b.accent, { collar, ...ROBE_SHAPES[shape], tentacle });
+  };
   const ALIENS = [
     ...BASE_ALIENS,
     // More combos: each style's trim colour on two other robe shapes (collar x short / standard / wide / long),
@@ -257,13 +263,17 @@
       ["sunset", "pointed", "wide", "wavy"], ["sunset", "pointed", "long", "fork"],
       ["monk", "pointed", "wide", "spring"], ["monk", "round", "short", "curl"],
       ["mint", "round", "wide", "zigzag"], ["mint", "round", "long", "bobble"],
-    ].map(([base, collar, shape, tentacle]) => {
-      const b = ROBE_BASES[base];
-      const name = `${base}-${collar === b.collar ? "" : collar + "-"}${shape}`;
-      return robeStyle(name, b.robe, b.robe_back, b.trim, b.accent, { collar, ...ROBE_SHAPES[shape], tentacle });
-    }),
+    ].map(combo),
   ];
-  const ALIENS_BY_NAME = Object.fromEntries(ALIENS.map((a) => [a.name, a]));
+  // Aliens for the free recall tests only (never in a video; see randomTrials opts.extraAliens): new combinations
+  // of the same features (trim colour, collar, robe shape, tentacle). Each shares at most 2 of these 4 features with
+  // any video alien (video aliens share up to 3 with each other) and at most 1 with the other recall aliens.
+  const RECALL_ALIENS = [
+    ["midnight", "pointed", "standard", "curly"],
+    ["classic", "round", "wide", "fork"],
+    ["crimson", "pointed", "long", "curl"],
+  ].map(combo);
+  const ALIENS_BY_NAME = Object.fromEntries([...ALIENS, ...RECALL_ALIENS].map((a) => [a.name, a]));
 
   function arc(c, r, a0, a1, n = 14) {
     return linspace(a0, a1, n).map((th) => [c[0] + r * Math.cos(th), c[1] + r * Math.sin(th)]);
@@ -1562,9 +1572,9 @@
    * take the animation off the stage (it doesn't with the current stage; this is a safeguard for later changes),
    * squash.motion is lowered in 0.01 steps until it fits, all other factors
    * staying at the level.
-   * opts.extraAliens = k: also draws k more alien styles after all the trials (the same way, so they look
-   * different from every alien in the trials and from each other), returned as the array's extraAliens property
-   * (the study shows them in its free recall tests). Drawn last, so the trials don't change.
+   * opts.extraAliens = k: also draws k aliens from RECALL_ALIENS (styles never used in the trials), in random
+   * order and with a random robe colour, returned as the array's extraAliens property (the study shows them in its
+   * free recall tests). Drawn last, so the trials don't change.
    */
   function randomTrials(n, seed, alienName, opts = {}) {
     const rng = mulberry32(seed);
@@ -1693,9 +1703,15 @@
       obj.color_family = family;
       out.push({ style, obj, floor, vary, squash: variation, level });
     }
+    // free recall aliens: RECALL_ALIENS in random order (repeated, in a new robe colour family, if more are asked for)
+    const recallDeck = RECALL_ALIENS.slice();
+    for (let j = recallDeck.length - 1; j > 0; j--) {
+      const k = Math.floor(rng() * (j + 1));
+      [recallDeck[j], recallDeck[k]] = [recallDeck[k], recallDeck[j]];
+    }
     out.extraAliens = [];
     for (let i = 0; i < (opts.extraAliens || 0); i++) {
-      const base = nextAlien();
+      const base = recallDeck[i % recallDeck.length];
       const { robeFamily } = pickFamilies(base.name);
       out.extraAliens.push({ ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() });
     }
@@ -1703,7 +1719,7 @@
   }
 
   global.AlienAnim = {
-    ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+    ALIENS, RECALL_ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
     SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS,
     makeObject, randomTrials, play, drawAlien, drawSquashResult, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
     setupCanvas, drawFrame, mulberry32, hslHex,
