@@ -8,8 +8,10 @@
  *                      participant ID and passed back to SONA on the completion link
  *   ?PROLIFIC_PID=...  or  ?participant=...   participant ID, saved with the data
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
- *   ?alien=crimson     use one robe style for every trial
- *   ?push=glide        push style in "3. Push": arms (default, feet planted) or glide (alien slides along)
+ *   ?alien=crimson     use one alien style (collar, trim, shape) for every trial; the robe colour is still random
+ *   ?push=glide        push style in "1. Push": arms (default, feet planted) or glide (alien slides along)
+ *   ?jump=slight       show one jump & squash variation in every trial (typical, slight, alternative or
+ *                      inconsistent) instead of drawing it with CONFIG.JUMP_VARIATION_PROBS; for testing
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
 
@@ -18,6 +20,16 @@
 // =============================================================================
 const CONFIG = {
   N_TRIALS: 4,
+
+  // Chance of each version of the "3. Jump & squash" scene, drawn independently for every trial.
+  // These are relative weights, so they don't have to add up to 1 (e.g. 3/1/1/1 = 50%/16.7%/16.7%/16.7%).
+  // Set one to 0 to never show it. The version shown is saved in the data as jump_variation.
+  JUMP_VARIATION_PROBS: {
+    typical: 0.25,      // walks in, jumps onto the square from a distance and squashes it flat
+    slight: 0.25,       // walks in, takes a few steps closer, hops onto the square and squashes it flat
+    alternative: 0.25,  // walks in, grabs the square's side and pulls it out wider and flatter
+    inconsistent: 0.25, // walks in, grabs the square's side and tips it over towards the viewer
+  },
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
@@ -68,7 +80,11 @@ const seed = params.has("seed") ? Number(params.get("seed")) : Math.floor(Math.r
 const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("alien") : null;
 const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
-const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam);
+const jumpParam = AlienAnim.JUMP_VARIATIONS.includes(params.get("jump")) ? params.get("jump") : null;
+const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam, {
+  jumpProbs: CONFIG.JUMP_VARIATION_PROBS,
+  jump: jumpParam,
+});
 
 const jsPsych = initJsPsych({
   on_finish: () => {
@@ -88,9 +104,16 @@ jsPsych.data.addProperties({
 // =============================================================================
 // Custom plugin: plays one animation, ends when it has finished
 // =============================================================================
-// data columns for a trial's objects: toss_shape, toss_color, jump_shape, jump_color, ...
+// data columns for a trial's objects: toss_shape, toss_color, toss_color_family, jump_shape, ...
 const objectInfo = (objs) =>
-  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => [[`${a}_shape`, objs[a].name], [`${a}_color`, objs[a].color]]));
+  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => [
+    [`${a}_shape`, objs[a].name], [`${a}_color`, objs[a].color], [`${a}_color_family`, objs[a].color_family],
+  ]));
+// data columns for each scene's floor: toss_floor, jump_floor, push_floor, peel_floor, end_floor
+const floorInfo = (floors) => Object.fromEntries(AlienAnim.SCENES.map((sc) => [`${sc}_floor`, floors[sc]]));
+// data columns for each action's variation factors (1 = the default look): toss_size, toss_height, jump_squash, ...
+const varyInfo = (vary) =>
+  Object.fromEntries(AlienAnim.ACTIONS.flatMap((a) => Object.entries(vary[a]).map(([k, v]) => [`${a}_${k}`, Math.round(v * 1000) / 1000])));
 
 class AlienAnimationPlugin {
   static info = {
@@ -107,14 +130,19 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
-    const { style, objs } = trials[trial.trial_index];
+    const { style, objs, floors, vary, jump } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, objs, { push: pushStyle }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, objs, { push: pushStyle, floors, vary, jump }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,
+        robe_color: style.robe,
+        robe_color_family: style.robe_family,
+        jump_variation: jump,
         ...objectInfo(objs),
+        ...floorInfo(floors),
+        ...varyInfo(vary),
         animation_duration_s: Math.round(duration_s * 1000) / 1000,
         animation_frames: frames,
         mean_fps: Math.round((frames / duration_s) * 10) / 10,
@@ -209,7 +237,7 @@ timeline.push({
 });
 
 trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, ...objectInfo(spec.objs) };
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, jump_variation: spec.jump, ...objectInfo(spec.objs), ...floorInfo(spec.floors), ...varyInfo(spec.vary) };
   timeline.push({
     type: jsPsychHtmlButtonResponse,
     stimulus: `<p>Animation ${i + 1} of ${CONFIG.N_TRIALS}</p>`,
