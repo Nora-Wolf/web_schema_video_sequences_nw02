@@ -26,8 +26,7 @@ works locally too: open `index.html?test_each=1`. Add `?local=1` to get the same
 The data column `local_run` marks these sessions.
 
 ## Before you collect data
-1. Replace `RESPONSE_PROMPT` with your real question.
-   **Consent** is given on the Qualtrics form in `QUALTRICS_CONSENT_URL`, which opens in a new tab with
+1. **Consent** is given on the Qualtrics form in `QUALTRICS_CONSENT_URL`, which opens in a new tab with
    `?survey_code=<participant id>`. In Qualtrics: (a) Survey Flow → add an Embedded Data field `survey_code`
    at the top, with its value left blank; (b) End of Survey → Redirect to a URL:
    `https://nora-wolf.github.io/web_schema_video_sequences_nw02/consent_done.html?pid=${e://Field/survey_code}&rid=${e://Field/ResponseID}`.

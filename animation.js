@@ -24,10 +24,11 @@
  *                        ground                                  [varies: skin thickness, peel speed]
  *   The square's size also varies (once per trial, the same in every scene).
  *   Each varied value is drawn per trial, independently of the others, uniform within +/-40% of the current
- *   value (VARY); the rare combination that would take something off screen is redrawn. Test version only: 12
+ *   value (VARY); the stage fits every combination, so nothing goes off screen (a draw that did would be redrawn,
+ *   as a safeguard). Test version only: 12
  *   sequences -- for each squash variation in turn (typical, slight, alternative, inconsistent): every varied value
- *   at -40% (smallest), then at the midpoint, then at +40% (largest; squash.motion is lowered just enough to stay
- *   on screen when needed) -- see VARY_LEVELS.
+ *   at -40% (smallest), then at the midpoint, then at +40% (largest; all at the full +40%, nothing lowered) -- see
+ *   VARY_LEVELS.
  *   The square is a random shade of a random colour family (red, orange, yellow, green, blue, purple); the
  *   alien's robe is a random shade of a second family and the floor a random pastel of a third (no family twice
  *   in a trial); no exact shade ever repeats in the experiment (object, robe or floor).
@@ -1219,7 +1220,9 @@
   // ===========================================================================
   // Rendering
   // ===========================================================================
-  const XLIM = [-1.4, 3.4], YLIM = [-0.4, 4.1];
+  // XLIM is centred so the extreme variations (every factor at -40% or +40%, any squash variation, any alien) leave
+  // about the same room at the left and right edges (~0.14); the top keeps ~0.15 and the floor strip shows below.
+  const XLIM = [-1.46, 3.34], YLIM = [-0.4, 4.1];
   const PX_PER_UNIT = 160;                          // 720 px tall canvas
   const W = (XLIM[1] - XLIM[0]) * PX_PER_UNIT;      // 768
   const H = (YLIM[1] - YLIM[0]) * PX_PER_UNIT;      // 720
@@ -1364,7 +1367,7 @@
    * saturation and lightness). No exact shade is used twice in the whole set of trials. vary:
    * {object|action: {param: factor}} (VARY_PARAMS), each factor drawn independently, uniform in
    * [1 - VARY, 1 + VARY]; obj is already scaled by vary.object.size. A draw that would take any part of the
-   * animation off the stage is redrawn (onStage), which only happens for a few extreme combinations.
+   * animation off the stage is redrawn (onStage); the stage fits every combination, so this is only a safeguard.
    * squash: the squash variation, drawn independently per trial with chances opts.squashProbs
    * ({typical, slight, alternative, inconsistent} relative weights; default SQUASH_VARIATION_PROBS), or opts.squash
    * for every trial. opts.squashEach (testing): trial i shows SQUASH_VARIATIONS[i % 4] instead, so n = 4 shows each
@@ -1372,7 +1375,8 @@
    * opts.levels (testing), e.g. ["min", "mid", "max"]: after the n trials, for each squash variation in turn (in
    * SQUASH_VARIATIONS order), one trial per level (VARY_LEVELS, in the order given) with every variation factor (object size included) set
    * to that level; these trials have level set ("min" / "mid" / "max"; the others have level ""). If that would
-   * take the animation off the stage, squash.motion is lowered in 0.01 steps until it fits, all other factors
+   * take the animation off the stage (it doesn't with the current stage; this is a safeguard for later changes),
+   * squash.motion is lowered in 0.01 steps until it fits, all other factors
    * staying at the level.
    */
   function randomTrials(n, seed, alienName, opts = {}) {
@@ -1431,7 +1435,7 @@
       const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
       const variation = pickSquash(); // drawn even when opts.squash is set, so the other trials' draws don't change
       const fixed = opts.squashEach ? SQUASH_VARIATIONS[i % SQUASH_VARIATIONS.length] : opts.squash;
-      // variation: redrawn (rarely; only some extreme combinations) until the whole animation stays on stage
+      // variation: redrawn until the whole animation stays on stage (a safeguard; the stage fits every combination)
       const [w, h] = OBJECT_SHAPES.square.default_size;
       let vary, obj;
       for (let tries = 0; tries < 100; tries++) {

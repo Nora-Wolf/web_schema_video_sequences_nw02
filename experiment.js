@@ -1,5 +1,5 @@
 /*
- * Online study: participants watch the alien animations and answer a question after each one.
+ * Online study: participants watch the alien animations.
  *
  * Edit the CONFIG block below; everything else can stay as is.
  *
@@ -56,9 +56,6 @@ const CONFIG = {
   // Leave it empty to just show a thank-you message.
   COMPLETION_URL: "https://ucdavis.sona-systems.com/webstudy_credit.aspx?experiment_id=4056&credit_token=62cd1cae424b44d4b6840975cc69b4b0&survey_code=%SURVEY_CODE%",
 
-  // PLACEHOLDER: the question asked after every animation. Replace it once the design is decided.
-  RESPONSE_PROMPT: "In your own words, describe what happened in the animation.",
-
   // Consent is given on a Qualtrics form that opens in a new tab. The participant ID is added to the link
   // as ?survey_code=..., so in Qualtrics add an Embedded Data field named survey_code at the TOP of the
   // Survey Flow (value left blank). The form's End of Survey must redirect to
@@ -71,14 +68,40 @@ const CONFIG = {
   // Short description of today's study, shown above the consent-form link.
   CONSENT_HTML: `
     <h2>Consent to participate</h2>
-    <p>In this study you will watch short animations of a cartoon alien interacting with an object and
-    answer a question after each one.</p>`,
+    <p>In this study you will watch short animations of a cartoon alien interacting with an object.</p>`,
 
+  // Shown after the consent form, before the first animation.
   INSTRUCTIONS_HTML: `
     <h2>Instructions</h2>
-    <p>You will watch {N} short animations of a cartoon alien interacting with an object.
-    Please watch each one carefully.</p>
-    <p>After each animation you will be asked a short question about it.</p>`,
+    <p>In this study, you will be learning about what typically happens on an alien planet. The aliens will
+    interact with objects in their environment to complete a specific goal. Your objective is to figure out the
+    sequence of steps needed to achieve this goal.</p>
+    <p>Imagine watching someone prepare a meal in a kitchen full of unfamiliar gadgets. Even if you don’t
+    recognize the specific tools, you would notice that certain tools are used to chop, others to heat, and
+    others to store—all working towards preparing the food in a certain way, though you might even not know
+    whether it is food or not if it’s an alien in a weird, unusual room. In this experiment, you will observe
+    aliens interacting with novel objects to achieve an underlying goal. Pay attention to the role each object
+    plays in reaching that outcome.</p>
+    <p>Please pay close attention to each video, since you will be tested on what you saw later on.</p>`,
+
+  // Questions asked once at the end, after all the animations, one per page, each on a 1-7 scale.
+  // [item_id, question, label for 1, label for 7, ask for an explanation?]. Higher numbers mean MORE of what the
+  // question asks about, so Sequence_Clarity is the one item where a high score is good; reverse it if combining
+  // items. A blank line in a question starts a new paragraph. With explanation = true, a required text box below
+  // the scale asks participants to explain their answer. Saved as perception_item, perception_rating and
+  // perception_explanation (one row per question).
+  PERCEPTION_QUESTIONS: [
+    ["Effort", "How much effort did you put into completing this task, on a scale from 1 to 7?\n\n(Note: Your answer will not affect the credit you receive for this study.)",
+      "No effort at all", "A great deal of effort", false],
+    ["Memory_Test_Difficulty", "Overall, how difficult were the memory tests, on a scale from 1 to 7?",
+      "Very easy", "Very difficult", false],
+    ["Study_Confusion", "Overall, how confusing was this study, on a scale from 1 to 7?",
+      "Not at all confusing", "Extremely confusing", true],
+    ["Sequence_Clarity", "How clearly did you understand what was happening in the sequences, on a scale from 1 to 7?",
+      "Not at all clearly", "Very clearly", true],
+  ],
+  // Asked on the last page with a required text box (saved as additional_comments).
+  ADDITIONAL_COMMENTS_QUESTION: "Is there anything else you would like to tell us or comment on about this study?",
 };
 
 // =============================================================================
@@ -256,7 +279,7 @@ timeline.push({
 
 timeline.push({
   type: jsPsychHtmlButtonResponse,
-  stimulus: `<div class="study-text">${CONFIG.INSTRUCTIONS_HTML.replace("{N}", nTrials)}</div>`,
+  stimulus: `<div class="study-text">${CONFIG.INSTRUCTIONS_HTML}</div>`,
   choices: ["Start"],
   data: { phase: "instructions" },
 });
@@ -270,11 +293,42 @@ trials.forEach((spec, i) => {
     data: { ...info, phase: "ready" },
   });
   timeline.push({ type: AlienAnimationPlugin, trial_index: i, data: info });
+});
+
+// ---- end-of-study questions (CONFIG.PERCEPTION_QUESTIONS, then CONFIG.ADDITIONAL_COMMENTS_QUESTION) ----
+const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+const paragraphs = (s) => s.split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
+
+CONFIG.PERCEPTION_QUESTIONS.forEach(([item, question, lowLabel, highLabel, explain], i) => {
+  const points = [1, 2, 3, 4, 5, 6, 7]
+    .map((n) => `<label class="likert-point"><span>${n}</span><input type="radio" name="rating" value="${n}" required></label>`)
+    .join("");
   timeline.push({
-    type: jsPsychSurveyText,
-    questions: [{ prompt: CONFIG.RESPONSE_PROMPT, rows: 4, columns: 60, required: true, name: "response" }],
-    data: { ...info, phase: "response" },
+    type: jsPsychSurveyHtmlForm,
+    preamble: `<div class="study-text">${paragraphs(question)}</div>`,
+    html: `<div class="likert">
+        <div class="likert-points">${points}</div>
+        <div class="likert-ends"><span>1 = ${escapeHtml(lowLabel)}</span><span>7 = ${escapeHtml(highLabel)}</span></div>
+      </div>
+      ${explain ? `<div class="study-text"><p><label for="explanation">Please explain your answer:</label></p>
+        <textarea id="explanation" name="explanation" rows="4" required></textarea></div>` : ""}`,
+    button_label: "Continue",
+    data: { phase: "perception", perception_item: item, perception_number: i + 1 },
+    on_finish: (d) => {
+      d.perception_rating = Number(d.response.rating);
+      d.perception_explanation = explain ? d.response.explanation.trim() : null;
+    },
   });
+});
+
+timeline.push({
+  type: jsPsychSurveyHtmlForm,
+  preamble: `<div class="study-text">${paragraphs(CONFIG.ADDITIONAL_COMMENTS_QUESTION)}</div>`,
+  html: `<div class="study-text"><textarea name="additional_comments" rows="6" aria-label="Additional comments" required></textarea>
+    <p><i>If there is nothing to add, please type &ldquo;none&rdquo;.</i></p></div>`,
+  button_label: "Continue",
+  data: { phase: "additional_comments" },
+  on_finish: (d) => { d.additional_comments = d.response.additional_comments.trim(); },
 });
 
 // save data
