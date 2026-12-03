@@ -8,7 +8,7 @@
  *                      participant ID and passed back to SONA on the completion link
  *   ?PROLIFIC_PID=...  or  ?participant=...   participant ID, saved with the data
  *   ?seed=123          reproduce a participant's exact pairings (the seed is saved with the data)
- *   ?alien=crimson     use one alien style (collar, trim, shape) for every trial; the robe colour is still random
+ *   ?alien=crimson     use one alien style (collar, trim, robe shape, tentacle) for every trial; the robe colour is still random
  *   ?squash=slight     show one squash variation in every trial (typical, slight, alternative or
  *                      inconsistent) instead of drawing it with CONFIG.SQUASH_VARIATION_PROBS; for testing
  *   ?test_each=1       test mode: each squash variation in turn with the smallest variations, then the midpoint,
@@ -24,9 +24,12 @@
 // CONFIG
 // =============================================================================
 const CONFIG = {
-  N_TRIALS: 4,
+  // Number of sequences. Every squash variation must get at least 3 (N_TRIALS x its share below >= 3), so it can
+  // be tested on all three memory-test types (see MEMORY_TEST); multiples of 3 per variation keep it fully balanced.
+  N_TRIALS: 24,
 
-  // Chance of each version of the "3. Squash" scene, drawn independently for every trial.
+  // Share of each version of the "3. Squash" scene. Each participant gets exactly these proportions of N_TRIALS
+  // (rounded), in a random order; e.g. 12 trials at 25% each = 3 of each.
   // These are relative weights, so they don't have to add up to 1 (e.g. 3/1/1/1 = 50%/16.7%/16.7%/16.7%).
   // Set one to 0 to never show it. The version shown is saved in the data as squash_variation.
   SQUASH_VARIATION_PROBS: {
@@ -70,19 +73,54 @@ const CONFIG = {
     <h2>Consent to participate</h2>
     <p>In this study you will watch short animations of a cartoon alien interacting with an object.</p>`,
 
-  // Shown after the consent form, before the first animation.
-  INSTRUCTIONS_HTML: `
-    <h2>Instructions</h2>
+  // Shown after the consent form, before the first animation: one screen per entry, in order.
+  // Every screen but the last has a "Next" button; the last one has "Start".
+  INSTRUCTIONS_HTML: [
+    `<h2>Instructions</h2>
     <p>In this study, you will be learning about what typically happens on an alien planet. The aliens will
     interact with objects in their environment to complete a specific goal. Your objective is to figure out the
-    sequence of steps needed to achieve this goal.</p>
+    sequence of steps needed to achieve this goal.</p>`,
+    `<h2>Instructions</h2>
     <p>Imagine watching someone prepare a meal in a kitchen full of unfamiliar gadgets. Even if you don’t
     recognize the specific tools, you would notice that certain tools are used to chop, others to heat, and
     others to store—all working towards preparing the food in a certain way, though you might even not know
     whether it is food or not if it’s an alien in a weird, unusual room. In this experiment, you will observe
     aliens interacting with novel objects to achieve an underlying goal. Pay attention to the role each object
-    plays in reaching that outcome.</p>
+    plays in reaching that outcome.</p>`,
+    `<h2>Instructions</h2>
     <p>Please pay close attention to each video, since you will be tested on what you saw later on.</p>`,
+  ],
+
+  // MEMORY TEST, after all the animations (hits and false alarms). Each sequence is tested on ONE type, a third of
+  // the sequences each, crossed with the squash variations (each variation is tested on all three types):
+  //   action   - which squash variation the alien did; the lure shows one of the other three (picked at random)
+  //   color    - the object's colour; the lure shows it in a shade of a colour family not used in that sequence
+  //   height   - how flat the square ended up after the squash (its squashed height: squash.amount); the lure
+  //              changes it by HEIGHT_LURE_CHANGE, and only its height (its width stays as studied, also after
+  //              "alternative", which widens it), so the same change in every squash variation
+  // Every tested sequence gets two probes: the target (exactly what was shown) and a lure (only the tested feature
+  // changed). Each probe shows the alien on its own, then (action, color) a clip of just its squash scene or
+  // (height) a still of the end result of the squash, then asks QUESTION.
+  // All probes are in random order, with the types intermixed and never the same alien twice in a row.
+  // "Yes" to a target = hit, "Yes" to a lure = false alarm. Saved with phase = "memory_test".
+  MEMORY_TEST: {
+    ENABLED: true,
+    // change in the squash.amount factor for the height lure (factors run from 0.6 to 1.4, i.e. the squashed
+    // square is 64% down to 16% of its height; 1 = 40%); it goes up (flatter) if the studied factor is 1 or less,
+    // otherwise down (taller), so the lure always stays within that range
+    HEIGHT_LURE_CHANGE: 0.4,
+    INSTRUCTIONS_HTML: `
+      <h2>Memory test</h2>
+      <p>Now we will test your memory for the videos you watched.</p>
+      <p>Each time, you will first see one of the aliens. Then you will see either a short clip of that alien
+      squashing the square, or a picture of how the square looked after it was squashed. Some show exactly what you
+      saw with that alien. Others are different in some way from what you saw.</p>
+      <p>Each time, say whether it is exactly what you saw with that alien.</p>`,
+    CUE_HTML: "<p>Remember the video you watched with <b>this alien</b>.</p>",
+    QUESTION: "Is this exactly what you saw with this alien?",
+    YES: "Yes, exactly the same",
+    NO: "No, something was different",
+  },
 
   // Questions asked once at the end, after all the animations, one per page, each on a 1-7 scale.
   // [item_id, question, label for 1, label for 7, ask for an explanation?]. Higher numbers mean MORE of what the
@@ -123,10 +161,66 @@ const testEach = params.has("test_each") ? params.get("test_each") === "1" : CON
 // test mode: no random trials, just the 12 test sequences (each squash variation x smallest / midpoint / largest)
 const trials = AlienAnim.randomTrials(testEach ? 0 : CONFIG.N_TRIALS, seed, alienParam, {
   squashProbs: CONFIG.SQUASH_VARIATION_PROBS,
+  squashExact: true,
   squash: squashParam,
   levels: testEach ? ["min", "mid", "max"] : [],
 });
 const nTrials = trials.length;
+
+// ---- memory test probes (see CONFIG.MEMORY_TEST) ----
+// Seeded by the participant's seed, so a session's test can be reproduced too.
+const MEMORY_TYPES = ["action", "color", "height"];
+const memoryRng = AlienAnim.mulberry32(seed ^ 0x2545f491);
+const shuffled = (arr) => {
+  const a = arr.slice();
+  for (let j = a.length - 1; j > 0; j--) {
+    const k = Math.floor(memoryRng() * (j + 1));
+    [a[j], a[k]] = [a[k], a[j]];
+  }
+  return a;
+};
+const buildProbes = () => {
+  // test type per sequence: sequences grouped by squash variation (in random order within each), then the types
+  // dealt in a shuffled cycle, so each type gets a third overall and every variation with 3 or more sequences is
+  // tested on all three types (equally often when it has a multiple of 3)
+  const order = AlienAnim.SQUASH_VARIATIONS.flatMap((v) => shuffled(trials.map((t, i) => i).filter((i) => trials[i].squash === v)));
+  const types = shuffled(MEMORY_TYPES);
+  const typeOf = [];
+  order.forEach((i, n) => { typeOf[i] = types[n % types.length]; });
+  const probes = [];
+  trials.forEach((t, i) => {
+    const type = typeOf[i];
+    const base = { trial_index: i, type, style: t.style, floor: t.floor, obj: t.obj, vary: t.vary, squash: t.squash };
+    probes.push({ ...base, probe: "target" });
+    const lure = { ...base, probe: "lure" };
+    if (type === "action") {
+      lure.squash = shuffled(AlienAnim.SQUASH_VARIATIONS.filter((v) => v !== t.squash))[0];
+    } else if (type === "color") {
+      // a shade (same ranges as the object colours) of a family not used in this sequence (object, robe, floor)
+      const fam = shuffled(AlienAnim.COLOR_FAMILIES.filter((f) => ![t.obj.color_family, t.style.robe_family, t.floor_family].includes(f)))[0];
+      const { h, s: sat, l } = AlienAnim.OBJECT_HSL[fam];
+      const u = (lo, hi) => lo + (hi - lo) * memoryRng();
+      lure.obj = AlienAnim.makeObject("square", AlienAnim.hslHex((u(...h) + 360) % 360, u(...sat), u(...l)), t.obj.width, t.obj.height);
+      lure.obj.color_family = fam;
+    } else {
+      const a = t.vary.squash.amount, d = CONFIG.MEMORY_TEST.HEIGHT_LURE_CHANGE, a2 = a <= 1 ? a + d : a - d;
+      // only the height changes, in every squash variation: after "alternative" the square is also wider by
+      // (amount x motion), so motion is scaled to keep its width exactly as studied
+      const m2 = t.squash === "alternative" ? (t.vary.squash.motion * a) / a2 : t.vary.squash.motion;
+      lure.vary = { ...t.vary, squash: { ...t.vary.squash, amount: a2, motion: m2 } };
+    }
+    probes.push(lure);
+  });
+  // random order, never the same alien twice in a row (when possible)
+  let best = shuffled(probes);
+  for (let tries = 0; tries < 1000 && best.some((p, j) => j && p.trial_index === best[j - 1].trial_index); tries++) best = shuffled(probes);
+  return best;
+};
+const probes = CONFIG.MEMORY_TEST.ENABLED ? buildProbes() : [];
+for (const v of AlienAnim.SQUASH_VARIATIONS) {
+  const shown = trials.filter((t) => t.squash === v).length;
+  if (probes.length && shown && shown < 3) console.warn(`only ${shown} "${v}" sequence(s): not every memory-test type can be tested on it; raise N_TRIALS`);
+}
 
 const jsPsych = initJsPsych({
   on_finish: () => {
@@ -163,6 +257,8 @@ class AlienAnimationPlugin {
       // index into `trials`; the spec itself isn't passed as a parameter because jsPsych would
       // evaluate the functions inside it (obj.outline) as dynamic parameters and break them
       trial_index: { type: jsPsychModule.ParameterType.INT, default: undefined },
+      // memory test: index into `probes` instead; plays only the squash scene of that probe
+      probe_index: { type: jsPsychModule.ParameterType.INT, default: null },
     },
   };
 
@@ -171,6 +267,17 @@ class AlienAnimationPlugin {
   }
 
   trial(display_element, trial) {
+    if (trial.probe_index !== null) {
+      // memory test clip: only the squash scene of the probe
+      const { style, obj, floor, vary, squash } = probes[trial.probe_index];
+      display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
+      AlienAnim.play(display_element.querySelector("#anim-canvas"), style, obj, { floor, vary, squash, scenes: ["squash"] })
+        .then(({ duration_s, frames }) => {
+          display_element.innerHTML = "";
+          this.jsPsych.finishTrial({ animation_duration_s: Math.round(duration_s * 1000) / 1000, animation_frames: frames });
+        });
+      return;
+    }
     const { style, obj, floor, floor_family, vary, squash, level } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
@@ -180,6 +287,9 @@ class AlienAnimationPlugin {
         alien: style.name,
         robe_color: style.robe,
         robe_color_family: style.robe_family,
+        tentacle: style.tentacle,
+        face_width: style.face_w,
+        face_length: style.face_h,
         squash_variation: squash,
         variation_level: level,
         ...objectInfo(obj),
@@ -277,26 +387,97 @@ timeline.push({
   },
 });
 
-timeline.push({
-  type: jsPsychHtmlButtonResponse,
-  stimulus: `<div class="study-text">${CONFIG.INSTRUCTIONS_HTML}</div>`,
-  choices: ["Start"],
-  data: { phase: "instructions" },
-});
-
-trials.forEach((spec, i) => {
-  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
+CONFIG.INSTRUCTIONS_HTML.forEach((html, k, pages) => {
   timeline.push({
     type: jsPsychHtmlButtonResponse,
-    stimulus: `<p>Animation ${i + 1} of ${nTrials}</p>`,
-    choices: ["Play"],
-    data: { ...info, phase: "ready" },
+    stimulus: `<div class="study-text">${html}</div>`,
+    choices: [k === pages.length - 1 ? "Start" : "Next"],
+    data: { phase: "instructions", instructions_page: k + 1 },
   });
-  timeline.push({ type: AlienAnimationPlugin, trial_index: i, data: info });
+});
+
+// Test runs only (?test_each=1 or a local test run): a second button on each "Animation N of M" page jumps
+// straight to the memory test; the remaining animations are skipped. Real participants never see it.
+const canSkipVideos = testEach || localRun;
+let videosSkipped = false;
+trials.forEach((spec, i) => {
+  const info = { phase: "trial", trial_number: i + 1, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, tentacle: spec.style.tentacle, face_width: spec.style.face_w, face_length: spec.style.face_h, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...floorInfo(spec.floor, spec.floor_family), ...varyInfo(spec.vary) };
+  timeline.push({
+    conditional_function: () => !videosSkipped,
+    timeline: [
+      {
+        type: jsPsychHtmlButtonResponse,
+        stimulus: `<p>Animation ${i + 1} of ${nTrials}</p>`,
+        choices: canSkipVideos ? ["Play", "Skip to the memory test (test only)"] : ["Play"],
+        data: { ...info, phase: "ready" },
+        on_finish: (d) => {
+          if (d.response === 1) videosSkipped = d.skipped_to_memory_test = true;
+        },
+      },
+      { timeline: [{ type: AlienAnimationPlugin, trial_index: i, data: info }], conditional_function: () => !videosSkipped },
+    ],
+  });
+});
+
+const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
+
+// ---- memory test (CONFIG.MEMORY_TEST) ----
+const round3 = (v) => Math.round(v * 1000) / 1000;
+if (probes.length) {
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<div class="study-text">${CONFIG.MEMORY_TEST.INSTRUCTIONS_HTML}</div>`,
+    choices: ["Start the memory test"],
+    data: { phase: "memory_instructions" },
+  });
+}
+probes.forEach((p, j) => {
+  const t = trials[p.trial_index];
+  const isStill = p.type === "height";
+  const info = {
+    memory_probe_number: j + 1,
+    trial_number: p.trial_index + 1, // the sequence being tested (its number in the study order)
+    memory_type: p.type,             // action / color / height
+    probe_type: p.probe,             // target / lure
+    alien: t.style.name, robe_color: t.style.robe, robe_color_family: t.style.robe_family,
+    tentacle: t.style.tentacle, face_width: t.style.face_w, face_length: t.style.face_h,
+    // what the sequence showed ...
+    squash_variation: t.squash, object_color: t.obj.color, object_color_family: t.obj.color_family,
+    squash_amount: round3(t.vary.squash.amount), squash_motion: round3(t.vary.squash.motion),
+    // ... and what this probe shows (the same, except the tested feature on a lure)
+    probe_squash_variation: p.squash, probe_object_color: p.obj.color, probe_object_color_family: p.obj.color_family,
+    probe_squash_amount: round3(p.vary.squash.amount), probe_squash_motion: round3(p.vary.squash.motion),
+  };
+  // the alien on its own, as the cue
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<p>Memory test ${j + 1} of ${probes.length}</p>${CONFIG.MEMORY_TEST.CUE_HTML}<canvas class="anim-canvas" id="alien-cue"></canvas>`,
+    choices: [isStill ? "Show the picture" : "Play the clip"],
+    data: { ...info, phase: "memory_cue" },
+    on_load: () => AlienAnim.drawAlien(document.getElementById("alien-cue"), p.style, p.floor),
+  });
+  // action / color: a clip of the squash scene, then the question; height: the question under a still of its end
+  if (!isStill) timeline.push({ type: AlienAnimationPlugin, trial_index: p.trial_index, probe_index: j, data: { ...info, phase: "memory_clip" } });
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: (isStill ? '<canvas class="anim-canvas" id="squash-end"></canvas>' : "") +
+      `<p><b>${escapeHtml(CONFIG.MEMORY_TEST.QUESTION)}</b></p>`,
+    choices: [CONFIG.MEMORY_TEST.YES, CONFIG.MEMORY_TEST.NO],
+    data: { ...info, phase: "memory_test" },
+    on_load: () => {
+      if (isStill) AlienAnim.drawSquashResult(document.getElementById("squash-end"), p.style, p.obj, { floor: p.floor, vary: p.vary, squash: p.squash });
+    },
+    on_finish: (d) => {
+      d.said_same = d.response === 0; // the first button = "same"
+      d.correct = d.said_same === (p.probe === "target");
+      d.memory_outcome = p.probe === "target"
+        ? (d.said_same ? "hit" : "miss")
+        : (d.said_same ? "false_alarm" : "correct_rejection");
+    },
+  });
 });
 
 // ---- end-of-study questions (CONFIG.PERCEPTION_QUESTIONS, then CONFIG.ADDITIONAL_COMMENTS_QUESTION) ----
-const escapeHtml = (s) => s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;");
 const paragraphs = (s) => s.split(/\n\s*\n/).map((p) => `<p>${escapeHtml(p).replace(/\n/g, "<br>")}</p>`).join("");
 
 CONFIG.PERCEPTION_QUESTIONS.forEach(([item, question, lowLabel, highLabel, explain], i) => {

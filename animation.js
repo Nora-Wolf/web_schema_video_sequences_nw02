@@ -47,16 +47,24 @@
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
- *   ALIENS, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+ *   ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS
  *   makeObject(shape, color)            -> one object
  *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, floor_family, vary, squash, level}, ...]; floor =
  *                                          floor colour (the same in every scene), vary = {object|action: {param:
  *                                          factor}}, squash = squash variation, level = "min"/"mid"/"max" for the test
- *                                          sequences from opts.levels, else ""; opts = {squashProbs, squash,
- *                                          squashEach, levels}
+ *                                          sequences from opts.levels, else ""; opts = {squashProbs, squashExact,
+ *                                          squash, squashEach, levels}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames} when the animation ends;
- *                                          opts = {push, floor, vary, squash}
+ *                                          opts = {push, floor, vary, squash, scenes}; scenes (optional, e.g.
+ *                                          ["squash"]) plays only those scenes (used for the memory test clips)
+ *   drawAlien(canvas, style, floor)     -> draws a still of the alien on its own (no object), standing on the floor
+ *   drawSquashResult(canvas, style, obj, opts) -> a still of the end result of the squash (opts = {floor, vary,
+ *                                          squash}): the squashed square with the alien standing beside it, i.e.
+ *                                          the moment the alien has stepped up to it for the peel (after the
+ *                                          "alternative" variation it steps back out from in front of the square,
+ *                                          so it doesn't hide it); the memory test's height probes use it
+ *   mulberry32(seed), hslHex(h, s, l)   -> seeded random numbers / colour helper (used by experiment.js)
  */
 (function (global) {
   "use strict";
@@ -112,6 +120,9 @@
   // the robe / far sleeve is the same shade with lightness scaled by ROBE_BACK_L.
   const ROBE_BACK_L = 0.82;
   const FLOOR_HSL = { s: [0.4, 0.8], l: [0.8, 0.9] };
+  // Per-trial face size: the head's width (style.face_w) and length (style.face_h) are each scaled by a factor
+  // uniform in [1 - FACE_VARY, 1 + FACE_VARY].
+  const FACE_VARY = 0.1;
 
   // Per-trial variation: every factor is uniform in [1 - VARY, 1 + VARY], so the current look is the midpoint.
   // object.size scales the square (in every scene); the per-action ones are listed in buildTimeline.
@@ -209,20 +220,49 @@
   function robeStyle(name, robe, robe_back, trim, accent, o = {}) {
     return Object.assign(
       { name, robe, robe_back, trim, accent, collar: "round",
-        flare: 0.33, length: 0.72 },
+        flare: 0.33, length: 0.72, tentacle: "curl" },
       o
     );
   }
 
+  // robe shapes for the extra combos below: how far the hem spreads (flare) and where it falls (length)
+  const ROBE_SHAPES = {
+    short: { flare: 0.3, length: 0.62 },
+    standard: { flare: 0.33, length: 0.72 },
+    wide: { flare: 0.4, length: 0.72 },
+    long: { flare: 0.3, length: 0.82 },
+  };
+
+  const BASE_ALIENS = [
+    robeStyle("classic", "#efe7d2", "#d9cfb5", "#3f5f7a", "#c9962b", { tentacle: "curl" }),
+    robeStyle("crimson", "#b8433a", "#963630", "#d9a84a", "#2f8a5f", { collar: "pointed", tentacle: "fork" }),
+    robeStyle("forest", "#6f9a63", "#57804e", "#6b4a2b", "#e0a030", { flare: 0.4, tentacle: "curly" }),
+    robeStyle("midnight", "#34406b", "#27305a", "#c8ccd6", "#e6c35a", { flare: 0.28, length: 0.8, tentacle: "wavy" }),
+    robeStyle("lavender", "#bba6d8", "#9d89bc", "#5b3f7a", "#e07aa0", { collar: "pointed", flare: 0.38, tentacle: "bobble" }),
+    robeStyle("sunset", "#e58f45", "#c7773a", "#2f7f7f", "#f4ead0", { tentacle: "zigzag" }),
+    robeStyle("monk", "#8a6a48", "#6f5438", "#d8c49a", "#a8c0d0", { length: 0.82, flare: 0.36, tentacle: "swirl" }),
+    robeStyle("mint", "#bfe3d0", "#a0c9b4", "#c0504d", "#3f5f7a", { collar: "pointed", flare: 0.3, length: 0.62, tentacle: "loop" }),
+  ];
+  const ROBE_BASES = Object.fromEntries(BASE_ALIENS.map((a) => [a.name, a]));
   const ALIENS = [
-    robeStyle("classic", "#efe7d2", "#d9cfb5", "#3f5f7a", "#c9962b"),
-    robeStyle("crimson", "#b8433a", "#963630", "#d9a84a", "#2f8a5f", { collar: "pointed" }),
-    robeStyle("forest", "#6f9a63", "#57804e", "#6b4a2b", "#e0a030", { flare: 0.4 }),
-    robeStyle("midnight", "#34406b", "#27305a", "#c8ccd6", "#e6c35a", { flare: 0.28, length: 0.8 }),
-    robeStyle("lavender", "#bba6d8", "#9d89bc", "#5b3f7a", "#e07aa0", { collar: "pointed", flare: 0.38 }),
-    robeStyle("sunset", "#e58f45", "#c7773a", "#2f7f7f", "#f4ead0"),
-    robeStyle("monk", "#8a6a48", "#6f5438", "#d8c49a", "#a8c0d0", { length: 0.82, flare: 0.36 }),
-    robeStyle("mint", "#bfe3d0", "#a0c9b4", "#c0504d", "#3f5f7a", { collar: "pointed", flare: 0.3, length: 0.62 }),
+    ...BASE_ALIENS,
+    // More combos: each style's trim colour on two other robe shapes (collar x short / standard / wide / long),
+    // so the three styles sharing a trim colour all have different robe shapes and different tentacles
+    // (TENTACLE_SHAPES). Robe colours are random per trial.
+    ...[
+      ["classic", "pointed", "long", "zigzag"], ["classic", "pointed", "short", "spring"],
+      ["crimson", "round", "long", "swirl"], ["crimson", "round", "short", "curly"],
+      ["forest", "pointed", "standard", "bobble"], ["forest", "pointed", "short", "loop"],
+      ["midnight", "pointed", "wide", "fork"], ["midnight", "round", "short", "spring"],
+      ["lavender", "round", "standard", "swirl"], ["lavender", "round", "long", "loop"],
+      ["sunset", "pointed", "wide", "wavy"], ["sunset", "pointed", "long", "fork"],
+      ["monk", "pointed", "wide", "spring"], ["monk", "round", "short", "curl"],
+      ["mint", "round", "wide", "zigzag"], ["mint", "round", "long", "bobble"],
+    ].map(([base, collar, shape, tentacle]) => {
+      const b = ROBE_BASES[base];
+      const name = `${base}-${collar === b.collar ? "" : collar + "-"}${shape}`;
+      return robeStyle(name, b.robe, b.robe_back, b.trim, b.accent, { collar, ...ROBE_SHAPES[shape], tentacle });
+    }),
   ];
   const ALIENS_BY_NAME = Object.fromEntries(ALIENS.map((a) => [a.name, a]));
 
@@ -300,23 +340,126 @@
     const hy = -HEAD_H * Math.cos(t);
     return [HEAD_W * Math.sin(t) * (1 - 0.3 * ((hy / HEAD_H + 1) / 2) ** 2), hy];
   });
-  const ANTENNA_PTS = smooth([
-    [0, HEAD_H - 0.06], [-0.025, HEAD_H + 0.08], [-0.005, HEAD_H + 0.2], [0.06, HEAD_H + 0.26],
-    [0.125, HEAD_H + 0.245], [0.145, HEAD_H + 0.19], [0.115, HEAD_H + 0.155],
-  ]);
+  // Tentacle shapes (style.tentacle): the centreline from the top of the head up, {pts, w0, w1, ...}. The ribbon
+  // tapers from width w0 to w1. Optional:
+  //   knob      radius of a ball on the tip
+  //   stalkLen  the stalk is the first stalkLen of the tentacle (along it): growing stretches only the stalk and
+  //             drooping bends only the stalk; the rest (a coil, a fork's tines) rides on top unchanged. Without
+  //             it, growing stretches the tentacle up to height `stalk` (default ANTENNA_STALK) and drooping bends
+  //             the whole length.
+  //   limp      how it droops: "unroll" (the curl straightens out as it flops over) or "bend" (it flops over
+  //             keeping its own shape, its wiggles shrunk to the fraction `keep` when limp)
+  //   turnScale drooping turns it over by only this fraction of the usual amount (so a short stalk doesn't
+  //             tip a big coil or fork right down behind the head, out of sight)
+  //   branch    a second tine, {fork, pts}: drawn from the main tentacle's point nearest `fork`, turning with it
+  const ANT_BASE = HEAD_H - 0.06;
   const ANTENNA_STALK = 0.26;
-
+  const antAt = (pts) => pts.map(([x, y]) => [x, ANT_BASE + y]);
+  // straight segments through the corners, n points each (keeps the corners sharp)
+  const polyline = (corners, n = 5) => corners.slice(1).flatMap((q, i) =>
+    linspace(0, 1, n, false).map((u) => add(corners[i], mul(sub(q, corners[i]), u)))).concat([corners[corners.length - 1]]);
+  // a straight stalk up to height h (n points, not including its top)
+  const stalkTo = (h, n = 6) => linspace(0, h, n, false).map((y) => [0, y]);
+  const CURLY_STALK = 0.13, CURLY_TURNS = 1.3;
+  const SWIRL_STALK = 0.09, SWIRL_R = 0.15, SWIRL_TURNS = 1.8;
+  const SPRING_STALK = 0.05, SPRING_TURNS = 2.5;
+  const TENTACLES = {
+    // the original: a stalk with a hook at the top
+    curl: { pts: smooth(antAt([[0, 0], [-0.025, 0.14], [-0.005, 0.26], [0.06, 0.32], [0.125, 0.305], [0.145, 0.25], [0.115, 0.215]])), w0: 0.09, w1: 0.045, limp: "unroll" },
+    // a sharp zig-zag
+    zigzag: { pts: antAt(polyline([[0, 0], [0, 0.05], [0.08, 0.13], [-0.05, 0.22], [0.075, 0.31], [0.01, 0.37]], 7)), w0: 0.075, w1: 0.045, limp: "bend", keep: 0.5 },
+    // a straight stalk ending in a small spiral coil, winding inwards clockwise
+    curly: {
+      pts: antAt([
+        ...stalkTo(CURLY_STALK),
+        ...linspace(0, 1, 44).map((u) => {
+          const th = PI - u * CURLY_TURNS * 2 * PI, r = 0.085 - 0.05 * u;
+          return [0.085 + r * Math.cos(th), CURLY_STALK + r * Math.sin(th)];
+        }),
+      ]),
+      stalkLen: CURLY_STALK, w0: 0.075, w1: 0.035, limp: "bend",
+    },
+    // a smooth wave, swinging wider towards the tip
+    wavy: { pts: antAt(linspace(0, 0.34, 30).map((y) => [0.05 * (0.3 + y / 0.34) * Math.sin((2 * PI * y) / 0.23), y])), w0: 0.08, w1: 0.045, limp: "bend", keep: 0.5 },
+    // a straight stalk, leaning forward a little, with a ball on the end
+    bobble: { pts: smooth(antAt([[0, 0], [0.008, 0.1], [0.025, 0.2], [0.05, 0.27]])), w0: 0.07, w1: 0.04, knob: 0.055, limp: "bend" },
+    // a coiled spring: loops stacked up the tentacle, getting smaller towards the tip; growing stretches the
+    // whole spring
+    spring: {
+      pts: smooth(antAt([
+        ...stalkTo(SPRING_STALK, 4),
+        ...linspace(0, 1, 110).map((u) => {
+          // each turn is a flat loop (an ellipse seen from the side), the loops rising 0.26 in all
+          const th = u * SPRING_TURNS * 2 * PI, r = 0.09 - 0.035 * u;
+          return [r * Math.sin(th), SPRING_STALK + 0.26 * u + 0.04 * (1 - Math.cos(th))];
+        }),
+      ]), 1),
+      stalk: Infinity, w0: 0.045, w1: 0.03, limp: "bend", turnScale: 0.6,
+    },
+    // a stalk that forks into two tines: the front one curves up and hooks back, the back one leans away
+    fork: {
+      pts: smooth(antAt([[0, 0], [0, 0.07], [0.005, 0.13], [0.045, 0.2], [0.085, 0.25], [0.1, 0.3], [0.08, 0.33]])),
+      branch: { fork: [0.005, 0.13], pts: smooth(antAt([[0.005, 0.13], [-0.035, 0.2], [-0.065, 0.26], [-0.06, 0.3]])) },
+      stalkLen: 0.13, w0: 0.08, w1: 0.04, limp: "bend", turnScale: 0.55,
+    },
+    // a stalk that ties one loop, then rises to a hooked tip
+    loop: {
+      pts: smooth(antAt([[0, 0], [0, 0.09], [0.07, 0.18], [0.03, 0.28], [-0.07, 0.27], [-0.09, 0.17], [-0.02, 0.12],
+        [0.08, 0.16], [0.13, 0.25], [0.12, 0.33], [0.075, 0.36]])),
+      stalkLen: 0.09, w0: 0.07, w1: 0.04, limp: "bend", keep: 0.6, turnScale: 0.6,
+    },
+    // a short stalk ending in a big flat spiral, about as wide as the head, winding inwards anticlockwise
+    swirl: {
+      pts: smooth(antAt([
+        ...stalkTo(SWIRL_STALK, 5),
+        ...linspace(0, 1, 90).map((u) => {
+          const th = -PI / 2 + u * SWIRL_TURNS * 2 * PI, r = SWIRL_R * (1 - 0.8 * u);
+          return [r * Math.cos(th), SWIRL_STALK + SWIRL_R + r * Math.sin(th)];
+        }),
+      ]), 1),
+      stalkLen: SWIRL_STALK, w0: 0.07, w1: 0.03, limp: "bend", turnScale: 0.5,
+    },
+  };
+  // precompute: stalk lift / bend length, and each branch as offsets in the frame of its fork point
+  const frameAt = (pts, i) => {
+    const t = sub(pts[Math.min(i + 1, pts.length - 1)], pts[Math.max(i - 1, 0)]), ey = mul(t, 1 / norm(t));
+    return [pts[i], [ey[1], -ey[0]], ey]; // origin, across, along
+  };
+  for (const T of Object.values(TENTACLES)) {
+    if (T.stalkLen != null) {
+      const c = cumlen(T.pts);
+      T.lift = c.map((v) => Math.min(v, T.stalkLen));
+      T.bendN = Math.max(1, c.findIndex((v) => v >= T.stalkLen));
+    }
+    if (T.branch) {
+      const fork = [T.branch.fork[0], ANT_BASE + T.branch.fork[1]];
+      let at = 0;
+      T.pts.forEach((p, i) => { if (norm(sub(p, fork)) < norm(sub(T.pts[at], fork))) at = i; });
+      const [o, ex, ey] = frameAt(T.pts, at);
+      T.branch.at = at;
+      T.branch.local = T.branch.pts.map((p) => { const d = sub(p, o); return [d[0] * ex[0] + d[1] * ex[1], d[0] * ey[0] + d[1] * ey[1]]; });
+    }
+  }
+  const TENTACLE_SHAPES = Object.keys(TENTACLES);
+  /** The branch tine of tentacle T, placed on its (grown / drooped) main centreline pts. */
+  function branchPts(T, pts) {
+    const [o, ex, ey] = frameAt(pts, T.branch.at);
+    return T.branch.local.map(([u, v]) => add(o, add(mul(ex, u), mul(ey, v))));
+  }
   /**
    * droop (0..1): how far the tentacle has gone limp. Limp, it leaves the head pointing up, then arcs over
    * backwards (evenly, its curl gone) until its tip has turned `turn` radians, hanging down behind the head.
    */
-  function antennaPts(growth, droop = 0, turn = 2.8) {
-    const base = ANTENNA_PTS[0][1];
-    const pts = ANTENNA_PTS.map(([x, y]) => [x, y + (growth - 1) * Math.min(y - base, ANTENNA_STALK)]);
+  function antennaPts(growth, droop = 0, turn = 2.8, shape = "curl") {
+    const T = TENTACLES[shape];
+    const pts = T.pts.map(([x, y], i) => [x, y + (growth - 1) * (T.lift ? T.lift[i] : Math.min(y - ANT_BASE, T.stalk ?? ANTENNA_STALK))]);
     if (!droop) return pts;
-    // blend each segment's direction (not the points, which would fold the curl through itself): the curl
-    // unrolls as the tentacle bends over. Limp, the direction turns evenly from straight up to `turn` past it.
-    const total = cumlen(pts)[pts.length - 1];
+    turn *= T.turnScale ?? 1;
+    // "unroll": blend each segment's direction (not the points, which would fold the curl through itself), so
+    // the curl unrolls as the tentacle bends over. Limp, the direction turns evenly from straight up to `turn`
+    // past it. "bend": each segment turns by the same amount as the unrolled one would turn from straight up,
+    // so the tentacle bends over with its zig-zag / wave / coil kept (scaled by `keep`).
+    const total = cumlen(pts)[T.bendN ?? pts.length - 1];
     const out = [pts[0]];
     let s = 0, prev = null;
     for (let i = 1; i < pts.length; i++) {
@@ -324,9 +467,11 @@
       let a = Math.atan2(seg[1], seg[0]);
       if (prev !== null) a += 2 * PI * Math.round((prev - a) / (2 * PI)); // unwrapped along the tentacle
       prev = a;
-      const limpA = PI / 2 + (turn * (s + len / 2)) / total;
+      const limpA = PI / 2 + turn * Math.min((s + len / 2) / total, 1);
       s += len;
-      const b = lerp(a, limpA, droop);
+      const b = T.limp === "bend"
+        ? PI / 2 + (a - PI / 2) * (1 - (1 - (T.keep ?? 1)) * droop) + droop * (limpA - PI / 2)
+        : lerp(a, limpA, droop);
       out.push(add(out[i - 1], [len * Math.cos(b), len * Math.sin(b)]));
     }
     return out;
@@ -396,25 +541,39 @@
       part(3.3, shift(tilt(ellipse([0, 0.02], COLLAR_HALF, 0.075)), S), st.trim);
     }
 
-    // head
-    const hcen = add(S, tilt([0.02, 0.05 + HEAD_H]));
+    // head; style.face_w / face_h (per trial, see randomTrials) scale its width and length (its bottom stays on
+    // the neck, the tentacle on its top). The eyes and mouth spread out with its width but keep their height
+    // above the neck, so a longer / shorter face has a higher / lower forehead (and the end result's scarf
+    // never covers the mouth).
+    const fw = st.face_w ?? 1, fh = st.face_h ?? 1;
+    const face = (pts) => pts.map(([x, y]) => [x * fw, y - HEAD_H * (fh - 1)]);
+    const hcen = add(S, tilt([0.02, 0.05 + HEAD_H * fh]));
     // sad (0..1): the head bows a little, the mouth turns into a frown and sad brows appear
     const sad = skel.sad ?? 0;
     const headTilt = (v) => shift(rotate(v, -0.5 * L - 0.18 * sad), hcen);
-    part(3.5, headTilt(HEAD_XY), YELLOW);
-    const ant = antennaPts(skel.antenna ?? 1.0, skel.droop ?? 0, skel.droopTurn);
-    part(3.4, headTilt(ribbon(ant, 0.09, 0.045, true)), YELLOW);
-    for (const [ex, ey] of EYES) {
+    part(3.5, headTilt(HEAD_XY.map(([x, y]) => [x * fw, y * fh])), YELLOW);
+    const tentName = st.tentacle in TENTACLES ? st.tentacle : "curl", tent = TENTACLES[tentName];
+    const onTop = (pts) => shift(pts, [0, HEAD_H * (fh - 1)]); // the tentacle sits on top of the head
+    const ant = antennaPts(skel.antenna ?? 1.0, skel.droop ?? 0, skel.droopTurn, tentName);
+    part(3.4, headTilt(onTop(ribbon(ant, tent.w0, tent.w1, true))), YELLOW);
+    if (tent.branch) {
+      const wf = lerp(tent.w0, tent.w1, tent.branch.at / (ant.length - 1));
+      part(3.39, headTilt(onTop(ribbon(branchPts(tent, ant), wf * 0.9, tent.w1, true))), YELLOW);
+    }
+    if (tent.knob) part(3.41, headTilt(onTop(ellipse(ant[ant.length - 1], tent.knob, tent.knob))), YELLOW);
+    for (const [ex, ey] of face(EYES)) {
       part(3.6, headTilt(ellipse([ex, ey], EYE_R, EYE_R)), EYE);
       part(3.61, headTilt(ellipse([ex + 0.017, ey + 0.02], 0.016, 0.016, 16)), "white", false);
     }
-    const smile = arc([0.035, -0.17], 0.05, -PI * 0.8, -PI * 0.25);
-    const frown = arc([0.035, -0.225], 0.05, PI * 0.8, PI * 0.25);
+    const [mx, my] = face([[0.035, -0.17]])[0];
+    const smile = arc([mx, my], 0.05, -PI * 0.8, -PI * 0.25);
+    const frown = arc([mx, my - 0.055], 0.05, PI * 0.8, PI * 0.25);
     shapes.push({ z: 3.62, pts: headTilt(sad ? lerpPts(smile, frown, sad) : smile), fill: null, stroke: INK, lw: 2, closed: false });
     if (sad > 0) {
       // brows over the upper eyes, their inner ends raised
       for (const [p, q] of [[[-0.085, 0.082], [-0.01, 0.082 + 0.03 * sad]], [[0.15, 0.082], [0.075, 0.082 + 0.03 * sad]]]) {
-        shapes.push({ z: 3.62, pts: headTilt([p, q]), fill: null, stroke: INK, lw: 2, closed: false, alpha: sad });
+        const [p2, q2] = face([p, q]);
+        shapes.push({ z: 3.62, pts: headTilt([p2, q2]), fill: null, stroke: INK, lw: 2, closed: false, alpha: sad });
       }
     }
     return shapes;
@@ -1078,9 +1237,9 @@
     const FRONT_END = S[0] + NECK_HALF;
     const MIN_BACK = 0.1;
     const wornW = Math.max(Lp.width, FRONT_END - SPLIT_X + MIN_BACK);
-    // placed on the neck: straight across it, its middle at the neck (a short one a little further forward, so
-    // its front end is still pushed back), low enough to stay below the eyes
-    const placedR = Math.max(S[0] + Lp.width / 2, FRONT_END + 0.06);
+    // placed on the neck: straight across it, centred on the neck, low enough to stay below the eyes (a square
+    // narrower than the collar then ends just short of FRONT_END and is stretched out to it as it is pushed round)
+    const placedR = S[0] + Lp.width / 2;
     const neckAt = [placedR - Lp.width / 2, Math.min(S[1] - 0.02, S[1] + 0.1 - ih)];
     const midY = neckAt[1] + ih / 2;
     const nearEnd = [placedR + PALM_GAP, midY];
@@ -1302,10 +1461,16 @@
    * opts.floor: the floor's CSS colour (the same in every scene).
    * opts.vary: per-action variation factors (see buildTimeline); default is no variation.
    * opts.squash: which squash variation to show (SQUASH_VARIATIONS); default "typical".
+   * opts.scenes (optional): play only these scenes, e.g. ["squash"], starting where the previous scene left off.
    */
   function play(canvas, style, obj, opts = {}) {
     const ctx = setupCanvas(canvas);
-    const timeline = buildTimeline(obj, opts.vary, opts.squash);
+    let timeline = buildTimeline(obj, opts.vary, opts.squash);
+    // opts.scenes: play only these scenes (each segment is labelled with its scene, SCENE_LABELS)
+    if (opts.scenes) {
+      const labels = opts.scenes.map((k) => SCENE_LABELS[k]);
+      timeline = timeline.filter(([, label]) => labels.includes(label));
+    }
     const total = totalDuration(timeline);
     let frames = 0, t0 = null;
     return new Promise((resolve) => {
@@ -1320,6 +1485,20 @@
       }
       requestAnimationFrame(tick);
     });
+  }
+
+  /** A still of the alien on its own (no object), standing in the middle of the stage on the floor. */
+  function drawAlien(canvas, style, floor = GROUND) {
+    const ctx = setupCanvas(canvas);
+    drawFrame(ctx, style, { fig_x: (XLIM[0] + XLIM[1]) / 2, foot_y: 0, crouch: 0, arm: 0.15, lean: 0 }, floor);
+  }
+
+  /** A still of the squash's end result: the end of the first peel segment (the alien steps up beside the
+   * squashed square, before touching it); opts as for play. */
+  function drawSquashResult(canvas, style, obj, opts = {}) {
+    const ctx = setupCanvas(canvas);
+    const seg = buildTimeline(obj, opts.vary, opts.squash).find(([, l]) => l === SCENE_LABELS.peel);
+    drawFrame(ctx, style, seg[2](1.0), opts.floor || GROUND);
   }
 
   // ===========================================================================
@@ -1364,7 +1543,8 @@
    * one for the object (a square; obj.color_family), one for the robe (style.robe_family; style is a copy of the
    * alien style with its robe / robe_back recoloured) and one for the floor (floor_family). Hue, saturation and
    * lightness are uniform within the family's OBJECT_HSL ranges (floor: the family's hue range, with FLOOR_HSL's
-   * saturation and lightness). No exact shade is used twice in the whole set of trials. vary:
+   * saturation and lightness). No exact shade is used twice in the whole set of trials. style.face_w / face_h:
+   * the face's width / length factors, each uniform in [1 - FACE_VARY, 1 + FACE_VARY] (own random stream). vary:
    * {object|action: {param: factor}} (VARY_PARAMS), each factor drawn independently, uniform in
    * [1 - VARY, 1 + VARY]; obj is already scaled by vary.object.size. A draw that would take any part of the
    * animation off the stage is redrawn (onStage); the stage fits every combination, so this is only a safeguard.
@@ -1372,6 +1552,9 @@
    * ({typical, slight, alternative, inconsistent} relative weights; default SQUASH_VARIATION_PROBS), or opts.squash
    * for every trial. opts.squashEach (testing): trial i shows SQUASH_VARIATIONS[i % 4] instead, so n = 4 shows each
    * variation once, in order; it overrides opts.squash and opts.squashProbs.
+   * opts.squashExact: instead of drawing each trial independently, deal exact counts in proportion to the chances
+   * (n x chance, rounded by largest remainder, ties broken at random) in a random order, e.g. n = 12 at 25% each =
+   * exactly 3 of each variation. Used by the study so every variation gets every memory-test type.
    * opts.levels (testing), e.g. ["min", "mid", "max"]: after the n trials, for each squash variation in turn (in
    * SQUASH_VARIATIONS order), one trial per level (VARY_LEVELS, in the order given) with every variation factor (object size included) set
    * to that level; these trials have level set ("min" / "mid" / "max"; the others have level ""). If that would
@@ -1384,18 +1567,51 @@
     const colorRng = mulberry32(seed ^ 0x5f1004);
     const varyRng = mulberry32(seed ^ 0x3c6ef3);
     const squashRng = mulberry32(seed ^ 0x1b8735);
+    const faceRng = mulberry32(seed ^ 0x2d9e1a);
+    const faceSize = () => {
+      const f = () => Math.round((1 - FACE_VARY + 2 * FACE_VARY * faceRng()) * 1000) / 1000;
+      return { face_w: f(), face_h: f() };
+    };
     const probs = opts.squashProbs || SQUASH_VARIATION_PROBS;
     for (const k of Object.keys(probs)) if (!SQUASH_VARIATIONS.includes(k)) throw new Error(`unknown squash variation "${k}"`);
     const weights = SQUASH_VARIATIONS.map((k) => probs[k] ?? 0);
     const totalW = weights.reduce((a, b) => a + b, 0);
     if (weights.some((w) => !(w >= 0)) || !(totalW > 0)) throw new Error("squash variation chances must be >= 0 and not all 0");
     if (opts.squash && !SQUASH_VARIATIONS.includes(opts.squash)) throw new Error(`unknown squash variation "${opts.squash}"`);
-    const pickSquash = () => {
+    let pickSquash = () => {
       let r = squashRng() * totalW;
       const i = weights.findIndex((w) => (r -= w) < 0);
       return SQUASH_VARIATIONS[i < 0 ? weights.findLastIndex((w) => w > 0) : i];
     };
-    const choice = (arr) => arr[Math.floor(rng() * arr.length)];
+    if (opts.squashExact) {
+      const exact = weights.map((w) => (n * w) / totalW);
+      const counts = exact.map(Math.floor);
+      // the leftover trials go to the largest remainders (ties in random order)
+      const byRemainder = exact.map((x, k) => [x - counts[k], squashRng(), k]).sort((a, b) => b[0] - a[0] || a[1] - b[1]);
+      for (let j = 0; j < n - counts.reduce((a, b) => a + b, 0); j++) counts[byRemainder[j][2]]++;
+      const dealt = SQUASH_VARIATIONS.flatMap((v, k) => Array(counts[k]).fill(v));
+      for (let j = dealt.length - 1; j > 0; j--) {
+        const k = Math.floor(squashRng() * (j + 1));
+        [dealt[j], dealt[k]] = [dealt[k], dealt[j]];
+      }
+      pickSquash = () => dealt.shift();
+    }
+    // Aliens are dealt from a shuffled deck of ALIENS, so no alien style repeats until all of them have been used
+    // (then a new shuffled deck); a repeated style gets a robe colour family it hasn't had yet (see below), so
+    // every alien in the set looks different and can cue its own sequence in the memory test.
+    let deck = [];
+    const nextAlien = () => {
+      if (alienName) return ALIENS_BY_NAME[alienName];
+      if (!deck.length) {
+        deck = ALIENS.slice();
+        for (let j = deck.length - 1; j > 0; j--) {
+          const k = Math.floor(rng() * (j + 1));
+          [deck[j], deck[k]] = [deck[k], deck[j]];
+        }
+      }
+      return deck.pop();
+    };
+    const robeFamiliesUsed = {}; // alien style name -> robe families it has had
     const used = new Set();
     const newColor = ({ h, s, l }) => {
       const u = (lo, hi) => lo + (hi - lo) * colorRng();
@@ -1418,19 +1634,26 @@
       return { robe, robe_back: back };
     };
     // three different colour families, for the object, the robe and the floor: partial Fisher-Yates shuffle
-    const pickFamilies = () => {
-      const fams = COLOR_FAMILIES.slice();
-      for (let j = 0; j < 3; j++) {
-        const k = j + Math.floor(colorRng() * (fams.length - j));
-        [fams[j], fams[k]] = [fams[k], fams[j]];
+    // The robe family is redrawn if this alien style already had it (while it still has unused families).
+    const pickFamilies = (styleName) => {
+      const had = (robeFamiliesUsed[styleName] ||= new Set());
+      let fams;
+      for (let tries = 0; tries < 100; tries++) {
+        fams = COLOR_FAMILIES.slice();
+        for (let j = 0; j < 3; j++) {
+          const k = j + Math.floor(colorRng() * (fams.length - j));
+          [fams[j], fams[k]] = [fams[k], fams[j]];
+        }
+        if (!had.has(fams[1]) || had.size >= COLOR_FAMILIES.length) break;
       }
+      had.add(fams[1]);
       return { family: fams[0], robeFamily: fams[1], floorFamily: fams[2] };
     };
     const out = [];
     for (let i = 0; i < n; i++) {
-      const base = alienName ? ALIENS_BY_NAME[alienName] : choice(ALIENS);
-      const { family, robeFamily, floorFamily } = pickFamilies();
-      const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily };
+      const base = nextAlien();
+      const { family, robeFamily, floorFamily } = pickFamilies(base.name);
+      const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() };
       const color = newColor(OBJECT_HSL[family]);
       const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
       const variation = pickSquash(); // drawn even when opts.squash is set, so the other trials' draws don't change
@@ -1452,9 +1675,9 @@
     for (const variation of SQUASH_VARIATIONS) for (const level of opts.levels || []) {
       if (!(level in VARY_LEVELS)) throw new Error(`unknown variation level "${level}"`);
       const f = VARY_LEVELS[level];
-      const base = alienName ? ALIENS_BY_NAME[alienName] : choice(ALIENS);
-      const { family, robeFamily, floorFamily } = pickFamilies();
-      const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily };
+      const base = nextAlien();
+      const { family, robeFamily, floorFamily } = pickFamilies(base.name);
+      const style = { ...base, ...newRobe(OBJECT_HSL[robeFamily]), robe_family: robeFamily, ...faceSize() };
       const color = newColor(OBJECT_HSL[family]);
       const floor = newColor({ h: OBJECT_HSL[floorFamily].h, ...FLOOR_HSL });
       const [w, h] = OBJECT_SHAPES.square.default_size;
@@ -1470,9 +1693,9 @@
   }
 
   global.AlienAnim = {
-    ALIENS, ALIENS_BY_NAME, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+    ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
     SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS,
-    makeObject, randomTrials, play, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
-    setupCanvas, drawFrame,
+    makeObject, randomTrials, play, drawAlien, drawSquashResult, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
+    setupCanvas, drawFrame, mulberry32, hslHex,
   };
 })(typeof window !== "undefined" ? window : this);

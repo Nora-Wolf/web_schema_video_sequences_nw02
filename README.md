@@ -24,6 +24,19 @@ doesn't wait for the Qualtrics form (its redirect goes to the live site, which c
 downloads as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA. So the test setting
 works locally too: open `index.html?test_each=1`. Add `?local=1` to get the same behaviour on the live site.
 The data column `local_run` marks these sessions.
+In these test runs (and with `?test_each=1`), each "Animation N of M" page also has a **Skip to the memory test**
+button that skips the remaining animations (data column `skipped_to_memory_test`). Real participants don't see it.
+
+## Memory test
+After all the animations, a recognition test (hits and false alarms; settings in `CONFIG.MEMORY_TEST`). Each
+sequence is tested on one type, a third each, crossed with the squash variations (each variation gets all three types; the study deals each participant exact counts of each variation from `SQUASH_VARIATION_PROBS`): **action** (which squash variation), **color** (the object's
+colour) or **height** (how flat the square ended up, `squash_amount`; shown as a still of the squash's end result). Each tested sequence gets two
+probes in random order, intermixed with the others: the target (exactly what was shown) and a lure (only the
+tested feature changed). A probe shows the alien on its own, then a clip of just its squash scene (or, for height, a still of its end), then asks
+whether it is exactly what they saw. Rows with `phase = memory_test` hold the answer: `memory_type`,
+`probe_type` (target / lure), `memory_outcome` (hit / miss / false_alarm / correct_rejection), the studied
+values (`squash_variation`, `object_color`, `squash_amount`) and the probe's (`probe_...`).
+Every sequence has a different alien style while there are styles left (24), so each alien cues one sequence.
 
 ## Before you collect data
 1. **Consent** is given on the Qualtrics form in `QUALTRICS_CONSENT_URL`, which opens in a new tab with
