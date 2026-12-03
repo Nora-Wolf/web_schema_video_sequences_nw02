@@ -12,6 +12,7 @@
  *   ?push=glide        push style in "1. Push": arms (default, feet planted) or glide (alien slides along)
  *   ?jump=slight       show one jump & squash variation in every trial (typical, slight, alternative or
  *                      inconsistent) instead of drawing it with CONFIG.JUMP_VARIATION_PROBS; for testing
+ *   ?end=full          show this version of the end result (short or full) instead of CONFIG.END_VERSION; for testing
  *   ?local=1           download the data as a CSV at the end instead of sending it to DataPipe
  */
 
@@ -30,6 +31,12 @@ const CONFIG = {
     alternative: 0.25,  // walks in, grabs the square's side and pulls it out wider and flatter
     inconsistent: 0.25, // walks in, grabs the square's side and tips it over towards the viewer
   },
+
+  // Which version of the end result (all four objects built into a hovercraft) to show in every trial:
+  //   "short" - the hexagon is pushed over to the circle, then the square and triangle are carried over
+  //   "full"  - the original: all three pieces carried over one by one, with turns and pauses
+  // The version shown is saved in the data as end_version.
+  END_VERSION: "short",
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
@@ -81,6 +88,7 @@ const alienParam = AlienAnim.ALIENS_BY_NAME[params.get("alien")] ? params.get("a
 const pushStyle = params.get("push") === "glide" ? "glide" : "arms";
 const saveLocally = params.get("local") === "1" || !CONFIG.DATAPIPE_EXPERIMENT_ID;
 const jumpParam = AlienAnim.JUMP_VARIATIONS.includes(params.get("jump")) ? params.get("jump") : null;
+const endVersion = AlienAnim.END_VERSIONS.includes(params.get("end")) ? params.get("end") : CONFIG.END_VERSION;
 const trials = AlienAnim.randomTrials(CONFIG.N_TRIALS, seed, alienParam, {
   jumpProbs: CONFIG.JUMP_VARIATION_PROBS,
   jump: jumpParam,
@@ -96,6 +104,7 @@ jsPsych.data.addProperties({
   survey_code: surveyCode,
   seed,
   push_style: pushStyle,
+  end_version: endVersion,
   study_id: params.get("STUDY_ID") || "",
   session_id: params.get("SESSION_ID") || "",
   user_agent: navigator.userAgent,
@@ -133,7 +142,7 @@ class AlienAnimationPlugin {
     const { style, objs, floors, vary, jump } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, objs, { push: pushStyle, floors, vary, jump }).then(({ duration_s, frames }) => {
+    AlienAnim.play(canvas, style, objs, { push: pushStyle, floors, vary, jump, end: endVersion }).then(({ duration_s, frames }) => {
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
         alien: style.name,

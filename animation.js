@@ -26,20 +26,26 @@
  * Then, not an action:
  *   End result                  - walks in to all four objects (as the actions left them), carries the hexagon,
  *                                 square and triangle over to the circle and builds them into one hovercraft,
- *                                 hops on and flies away to the right
+ *                                 hops on and flies away to the right. Two versions (END_VERSIONS; opts.end, or
+ *                                 CONFIG.END_VERSION in experiment.js):
+ *        short (default) - the hexagon lies near the circle and is pushed over to it; the alien steps
+ *                          backwards (no turning) to fetch the square and triangle, no pauses, flies straight off
+ *        full            - carries all three pieces over, turning round to fetch each one, hovers before flying
+ *                                 The layout (where pieces lie and fit in the craft) follows the objects' sizes;
+ *                                 if they don't fit on screen, this scene zooms out.
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
  *   ALIENS, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTION_SHAPES, ACTIONS, SCENES, SCENE_LABELS,
- *   JUMP_VARIATIONS, JUMP_VARIATION_PROBS
+ *   JUMP_VARIATIONS, JUMP_VARIATION_PROBS, END_VERSIONS
  *   makeObject(shape, color)            -> one object
  *   makeObjectSet(colours, sizes)       -> {toss, jump, push, peel} objects for a trial
  *   randomTrials(n, seed, alienName, opts) -> [{style, objs, floors, vary, jump}, ...]; floors = {scene: floor
  *                                          colour}, vary = {action: {param: factor}}, jump = jump variation;
  *                                          opts = {jumpProbs, jump}
  *   play(canvas, style, objs, opts)     -> Promise resolving to {duration_s, frames} when the animation ends;
- *                                          opts = {push, floors, vary, jump}
+ *                                          opts = {push, floors, vary, jump, end}
  */
 (function (global) {
   "use strict";
@@ -157,6 +163,8 @@
   // Default chance of each variation (relative weights; they don't have to add up to 1).
   // experiment.js passes its own CONFIG.JUMP_VARIATION_PROBS, which is the one to edit for the study.
   const JUMP_VARIATION_PROBS = { typical: 0.25, slight: 0.25, alternative: 0.25, inconsistent: 0.25 };
+  // The end result comes in two versions (see buildTimeline): "short" (default) and the original "full" one.
+  const END_VERSIONS = ["short", "full"];
   const STRETCH_WIDEN = 1.0; // alternative: the square gets wider by this times the height it loses
   const TIP_PERSPECTIVE = 0.4; // inconsistent: how much narrower the far edge of the tipping top face looks
   // per push style: how far the object moves each way, and how long each one-way push takes (s)
@@ -544,9 +552,11 @@
    * in objs; the others are toss.height (peak of the throw), jump.height (peak of the jump), jump.squash
    * (how much of the square is squashed away), push.dist (how far it is pushed) and peel.skin (skin thickness).
    * jumpVariation: which version of "3. Jump & squash" to show, one of JUMP_VARIATIONS (default "typical").
+   * endVersion: which version of the end result to show, one of END_VERSIONS (default "short").
    */
-  function buildTimeline(objs, pushStyle = "arms", vary = NO_VARY, jumpVariation = "typical") {
+  function buildTimeline(objs, pushStyle = "arms", vary = NO_VARY, jumpVariation = "typical", endVersion = "short") {
     if (!JUMP_VARIATIONS.includes(jumpVariation)) throw new Error(`unknown jump variation "${jumpVariation}"`);
+    if (!END_VERSIONS.includes(endVersion)) throw new Error(`unknown end version "${endVersion}"`);
     const V = (a, k) => vary?.[a]?.[k] ?? 1;
     const T = objs.toss, Q = objs.jump, P = objs.push, L = objs.peel;
     const ht = T.height;              // tossed circle
@@ -903,9 +913,15 @@
     const peeled = () => held_({ obj_xy: innerCW, obj_fill: flesh, extra: [pile] });
 
     // ======================================================================
-    // End result: the four objects, as the actions left them, become one hovercraft
+    // End result: the four objects, as the actions left them, become one hovercraft. Everything here
+    // (where the objects lie, where each one goes in the craft, where the alien stands) is worked out
+    // from the objects' actual sizes, which vary from trial to trial.
+    //   "full"  - carries all three pieces over, turning round to fetch each one, then hovers before flying off
+    //   "short" - the hexagon lies near the circle and is pushed over to it; the alien steps backwards (no
+    //             turning) to fetch the square and the triangle, with no pauses, and flies straight off
     // ======================================================================
     const END = SCENE_LABELS.end;
+    const quick = endVersion === "short";
     // the peeled hexagon (skin off) as an object of its own
     const inner = insetCCW(L.outline(0, 0, hl), LAYER);
     const ix = inner.map((p) => p[0]), iy = inner.map((p) => p[1]);
@@ -917,15 +933,61 @@
     const slab = slabGrow ? makeObject("square", Q.color, Q.width + slabGrow, hs) : Q;
     const items = { circle: { o: T, h: ht }, hex: { o: Lp, h: ih }, slab: { o: slab, h: hs }, tri: { o: P, h: hp } };
 
-    // the craft: hexagon and circle side by side, the squashed square as a deck on top, the triangle a fin at the back
-    const CIRC_X = 2.6;
-    const HEX_X = CIRC_X - T.width / 2 - Lp.width / 2;
-    const DECK_X = CIRC_X - T.width / 2, DECK_B = Math.max(ht, ih), DECK_TOP = DECK_B + hs;
-    const FIN_X = DECK_X - 0.15;
-    const RIDE_X = DECK_X + 0.2; // where the alien stands on the deck
-    // where everything lies at the start (the circle is already in place)
-    // (a wider slab pushes the triangle and hexagon apart to make room)
-    const pos = { circle: [CIRC_X, 0], tri: [-0.45 - slabGrow / 2, 0], slab: [0.3, 0], hex: [1.1 + slabGrow / 2, 0] };
+    // [left, right] of object o (drawn oh tall, bottom-centre at x = 0) at height y, or null if y misses it
+    const spanAt = (o, oh, y) => {
+      let lo = Infinity, hi = -Infinity;
+      const u = o.unit_xy;
+      for (let i = 0; i < u.length; i++) {
+        const [x0, y0] = u[i], [x1, y1] = u[(i + 1) % u.length];
+        const Y0 = y0 * oh, Y1 = y1 * oh;
+        if (y < Math.min(Y0, Y1) - 1e-9 || y > Math.max(Y0, Y1) + 1e-9) continue;
+        const xs = Math.abs(Y1 - Y0) < 1e-12 ? [x0, x1] : [x0 + ((y - Y0) / (Y1 - Y0)) * (x1 - x0)];
+        for (const x of xs) { lo = Math.min(lo, x * o.width); hi = Math.max(hi, x * o.width); }
+      }
+      return lo <= hi ? [lo, hi] : null;
+    };
+
+    // the craft: hexagon and circle side by side (just touching), the squashed square as a deck on top,
+    // the triangle a fin at the back of the deck
+    const CIRC_X = XLIM[1] - 0.25 - T.width / 2;
+    let touch = 0;
+    for (const y of linspace(0, Math.min(ht, ih), 61)) {
+      const a = spanAt(Lp, ih, y), b = spanAt(T, ht, y);
+      if (a && b) touch = Math.max(touch, a[1] - b[0]);
+    }
+    const HEX_X = CIRC_X - touch;
+    // the deck rests on the taller of the two (both, if they're the same height); it stays centred over where
+    // they meet unless that would leave more than three quarters of it hanging past the part it rests on
+    const DECK_B = Math.max(ht, ih), DECK_TOP = DECK_B + hs;
+    const support = [];
+    if (ih >= DECK_B - 1e-3) support.push(...spanAt(Lp, ih, ih).map((v) => HEX_X + v));
+    if (ht >= DECK_B - 1e-3) support.push(...spanAt(T, ht, ht).map((v) => CIRC_X + v));
+    const junction = (HEX_X + Lp.width / 2 + CIRC_X - T.width / 2) / 2;
+    const DECK_X = clip(junction, Math.min(...support) - slab.width / 4, Math.max(...support) + slab.width / 4);
+    const deckL = DECK_X - slab.width / 2, deckR = DECK_X + slab.width / 2;
+    // fin flush with the back of the deck, or centred on it if it's wider than the deck
+    const FIN_X = P.width <= slab.width ? deckL + P.width / 2 : DECK_X;
+    // where the alien stands on the deck: just in front of the fin's peak, feet on the deck
+    const RIDE_X = clip(FIN_X + 0.3 * P.width + 0.12, deckL + 0.12, deckR - 0.12);
+
+    // where everything lies at the start: the circle already in place, the others in a row to its left with a
+    // gap between each. "full": hexagon, square, triangle (hexagon nearest the craft). "short": the hexagon
+    // lies HEX_PUSH short of its place in the craft (it gets pushed over), then the square and the triangle.
+    const HEX_PUSH = 0.3;
+    const pos = { circle: [CIRC_X, 0] };
+    {
+      let edge = HEX_X - Lp.width / 2 - (quick ? HEX_PUSH : 0.2);
+      if (quick) { pos.hex = [HEX_X - HEX_PUSH, 0]; edge -= 0.12; }
+      for (const k of quick ? ["slab", "tri"] : ["hex", "slab", "tri"]) {
+        const w = items[k].o.width;
+        pos[k] = [edge - w / 2, 0];
+        edge -= w + 0.12;
+      }
+    }
+    // if big objects push the row (and the alien fetching the triangle) off the left of the screen, zoom out
+    // for this scene so it all fits; the ground line and the right edge stay where they are
+    const leftmost = contact(P, hp, pos.tri[0]).behind - 0.3;
+    const VIEW = leftmost < XLIM[0] ? [leftmost, XLIM[1]] : null;
 
     const objShape = (k, x, b, z = 2, dx = 0, dy = 0) => {
       const { o, h } = items[k];
@@ -935,8 +997,8 @@
     const lying = (p, skip, dx = 0, dy = 0) =>
       Object.keys(p).filter((k) => k !== skip).map((k) => objShape(k, p[k][0], p[k][1], 2, dx, dy));
     const endSegs = [];
-    const seg = (d, fn) => endSegs.push([d, END, fn]);
-    let ax = WALK_FROM; // where the alien is between steps
+    const seg = (d, fn) => endSegs.push([d, END, VIEW ? (u) => ({ ...fn(u), view: VIEW }) : fn]);
+    let ax = (VIEW ? VIEW[0] : XLIM[0]) - 0.7; // where the alien is between steps (it walks in from off-screen)
 
     // a one-object state (from the pick-up helpers) drawn among the other objects
     const among = (fn, key) => {
@@ -951,10 +1013,16 @@
       const hd = held(x, 0, c, a, items[key].h);
       return objShape(key, x + (hd.obj_x - x) * face, hd.obj_bottom, TOSS_Z);
     };
-    const walkTo = (x1, carry = null) => {
-      const x0 = ax, dir = Math.sign(x1 - x0) || 1, p = freeze();
+    // walk to x1 (turned towards it, or stepping backwards while still facing right if `back`)
+    const walkTo = (x1, carry = null, back = false) => {
+      const x0 = ax, dir = back ? 1 : Math.sign(x1 - x0) || 1, p = freeze();
       seg(Math.abs(x1 - x0) / WALK_SPEED, (u) => {
-        const x = lerp(x0, x1, u), g = gait(x, x0, x1);
+        const x = lerp(x0, x1, u);
+        let g = gait(x, x0, x1);
+        if (back) {
+          const feet = backFeet(x, x0, x1);
+          g = { feet, crouch: gait(-x, -x0, -x1).crouch, swing: (feet[1][0] - x - 0.1) / (STRIDE / 2) };
+        }
         const extra = lying(p, carry);
         if (carry) extra.push(carried(carry, x, g.crouch, 1.3, dir));
         const arm = carry ? 1.3 : 0.15 + 0.3 * g.swing, arm2 = carry ? 1.45 : 0.3 - 0.3 * g.swing;
@@ -975,8 +1043,10 @@
     const fetch = (key, xTo) => {
       const { o, h } = items[key];
       const c = contact(o, h, pos[key][0]), pk = pickUp(c, TOSS_Z);
-      if (c.behind < ax) { turn(1, -1); walkTo(c.behind); turn(-1, 1); } else walkTo(c.behind);
-      seg(0.5, among(pk.bendDown, key)); seg(0.3, among(c.touching, key)); seg(0.8, among(pk.lift, key));
+      if (quick) walkTo(c.behind, null, c.behind < ax);
+      else if (c.behind < ax) { turn(1, -1); walkTo(c.behind); turn(-1, 1); } else walkTo(c.behind);
+      if (quick) { seg(0.4, among(pk.bendDown, key)); seg(0.6, among(pk.lift, key)); }
+      else { seg(0.5, among(pk.bendDown, key)); seg(0.3, among(c.touching, key)); seg(0.8, among(pk.lift, key)); }
       walkTo(xTo, key);
     };
     // set the object down on the ground at tx
@@ -985,7 +1055,8 @@
       const c = contact(o, h, tx), pk = pickUp(c, TOSS_Z);
       fetch(key, c.behind);
       pos[key] = [tx, 0];
-      seg(0.8, among((u) => pk.lift(1 - u), key)); seg(0.3, among(c.touching, key)); seg(0.5, among((u) => pk.bendDown(1 - u), key));
+      if (quick) { seg(0.6, among((u) => pk.lift(1 - u), key)); seg(0.4, among((u) => pk.bendDown(1 - u), key)); }
+      else { seg(0.8, among((u) => pk.lift(1 - u), key)); seg(0.3, among(c.touching, key)); seg(0.5, among((u) => pk.bendDown(1 - u), key)); }
     };
     // the crouch and arm angle that put the held object's bottom-centre at (tx, ty), and where to stand
     const reachFor = (tx, ty) => {
@@ -1004,23 +1075,42 @@
       fetch(key, r.x);
       pos[key] = [tx, ty];
       const p = freeze();
-      seg(0.7, (u) => {
+      seg(quick ? 0.5 : 0.7, (u) => {
         const e = ease(u), c = lerp(0, r.c, e), a = lerp(1.3, r.a, e);
         return pose(r.x, 0, c, a, 0, { obj: null, extra: [...lying(p, key), carried(key, r.x, c, a, 1)] });
       });
-      seg(0.5, (u) => {
+      seg(quick ? 0.4 : 0.5, (u) => {
         const e = ease(u);
         return pose(r.x, 0, lerp(r.c, 0, e), lerp(r.a, 0.15, e), 0, { obj: null, extra: [...lying(p, key), objShape(key, tx, ty, TOSS_Z)] });
       });
     };
 
-    putDown("hex", HEX_X);
+    // "short": walk in to the hexagon, put both hands on its side and push it over to the circle (as in the
+    // push action: feet planted, arms and a little body rock do the pushing), then stand up
+    const pushHex = () => {
+      const x0 = pos.hex[0], d = HEX_X - x0, c = contact(Lp, ih, x0), p = freeze();
+      const scene = (ox) => ({ obj: null, extra: [...lying(p, "hex"), objShape("hex", ox, 0)] });
+      const feet = [[c.behind - 0.1, 0], [c.behind + 0.1, 0]];
+      const at = (dd) => sidePose(Lp, ih, x0 + dd, c.behind + 0.4 * dd, feet, scene(x0 + dd), [0, 1.5]);
+      walkTo(c.behind);
+      seg(0.4, bendTo(c, scene(x0)));
+      seg(0.7, (u) => at(d * ease(u)));
+      const pushed = at(d), stood = pose(c.behind + 0.4 * d, 0, 0, 0.15, 0, scene(HEX_X));
+      seg(0.4, (u) => blendPose(pushed, stood, ease(u), scene(HEX_X)));
+      pos.hex = [HEX_X, 0];
+      ax = stood.fig_x;
+    };
+
+    if (quick) pushHex();
+    else putDown("hex", HEX_X);
     placeOn("slab", DECK_X, DECK_B);
     placeOn("tri", FIN_X, DECK_TOP);
 
-    // hop up onto the deck
+    // hop up onto the deck (the arc rises a little above the deck, however high the deck is)
     {
-      const p = freeze(), x0 = ax, hopT = 0.7;
+      const p = freeze(), x0 = ax;
+      const vy = Math.sqrt(2 * GRAVITY * (DECK_TOP + 0.22));
+      const hopT = (vy + Math.sqrt(vy ** 2 - 2 * GRAVITY * DECK_TOP)) / GRAVITY;
       const extra = lying(p);
       seg(0.45, (u) => pose(x0, 0, lerp(0, 0.6, ease(u)), lerp(0.15, -0.6, ease(u)), 0, { obj: null, extra }));
       seg(hopT, (u) => {
@@ -1053,9 +1143,11 @@
           return pose(RIDE_X + dx, DECK_TOP + yy, 0.15, arm, lean, { arm2, obj: null, extra: [...lying(p, null, dx, yy), ...puffs(t, dx, k)] });
         });
       };
-      craft(1.2, (u) => ({ dx: 0, dy: HOVER * ease(u), k: ease(u), lean: 0, arm: 0.6, arm2: 0.75 }));
-      craft(0.8, () => ({ dx: 0, dy: HOVER, k: 1, lean: 0, arm: 0.6, arm2: 0.75 }));
-      craft(1.6, (u) => ({ dx: 4.2 * u * u, dy: HOVER, k: 1, lean: -0.15 * ease(u / 0.3), arm: lerp(0.6, -0.5, ease(u / 0.3)), arm2: lerp(0.75, -0.35, ease(u / 0.3)) }));
+      // far enough that the whole craft leaves the screen
+      const flyDist = Math.max(4.2, (VIEW ? VIEW[1] : XLIM[1]) - x0 + 0.5);
+      craft(quick ? 0.8 : 1.2, (u) => ({ dx: 0, dy: HOVER * ease(u), k: ease(u), lean: 0, arm: 0.6, arm2: 0.75 }));
+      if (!quick) craft(0.8, () => ({ dx: 0, dy: HOVER, k: 1, lean: 0, arm: 0.6, arm2: 0.75 }));
+      craft(1.6, (u) => ({ dx: flyDist * u * u, dy: HOVER, k: 1, lean: -0.15 * ease(u / 0.3), arm: lerp(0.6, -0.5, ease(u / 0.3)), arm2: lerp(0.75, -0.35, ease(u / 0.3)) }));
     }
 
     const pushes = [];
@@ -1124,8 +1216,11 @@
   }
 
   function drawFrame(ctx, style, s, floor = GROUND) {
-    const X = (x) => (x - XLIM[0]) * PX_PER_UNIT;
-    const Y = (y) => (YLIM[1] - y) * PX_PER_UNIT;
+    // s.view (optional) = [left, right] x range to show, zoomed about the ground line (default XLIM)
+    const [vx0, vx1] = s.view || XLIM;
+    const k = W / (vx1 - vx0);
+    const X = (x) => (x - vx0) * k;
+    const Y = (y) => YLIM[1] * PX_PER_UNIT - y * k;
     ctx.fillStyle = "white";
     ctx.fillRect(0, 0, W, H);
     ctx.fillStyle = floor;
@@ -1165,10 +1260,11 @@
    * opts.floors: {toss, jump, push, peel, end} floor CSS colours.
    * opts.vary: per-action variation factors (see buildTimeline); default is no variation.
    * opts.jump: which jump & squash variation to show (JUMP_VARIATIONS); default "typical".
+   * opts.end: which version of the end result to show (END_VERSIONS); default "short".
    */
   function play(canvas, style, objs, opts = {}) {
     const ctx = setupCanvas(canvas);
-    const timeline = buildTimeline(objs, opts.push, opts.vary, opts.jump);
+    const timeline = buildTimeline(objs, opts.push, opts.vary, opts.jump, opts.end);
     const total = totalDuration(timeline);
     let frames = 0, t0 = null;
     return new Promise((resolve) => {
@@ -1289,7 +1385,7 @@
 
   global.AlienAnim = {
     ALIENS, ALIENS_BY_NAME, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, FLOOR_HSL, VARY, VARY_PARAMS, ACTION_SHAPES, ACTIONS, SCENES, SCENE_LABELS,
-    JUMP_VARIATIONS, JUMP_VARIATION_PROBS,
+    JUMP_VARIATIONS, JUMP_VARIATION_PROBS, END_VERSIONS,
     makeObject, makeObjectSet, randomTrials, play, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
     setupCanvas, drawFrame,
   };

@@ -12,8 +12,9 @@ saved with the data, so any session can be replayed.
 | `consent_done.html` | Page the Qualtrics consent form redirects to; it unlocks "I agree" in the study tab |
 
 ## Try it locally
-Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, and `?push=glide`
-switches back to the original gliding push.
+Open `index.html` in a browser. Useful URL parameters: `?seed=5` repeats a set of pairings, `?alien=crimson` fixes the robe style, `?push=glide`
+switches back to the original gliding push, and `?end=full` shows the original (longer) end result instead of
+the short one (`END_VERSION` in `CONFIG`).
 With no DataPipe ID set, the data downloads as a CSV at the end.
 
 ## Before you collect data
