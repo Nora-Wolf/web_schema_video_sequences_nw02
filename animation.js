@@ -1,21 +1,21 @@
 /*
  * The alien vector puppet pushes, tosses, squashes and peels one object -- the same square, in a random
- * colour, throughout. Each action is its own scene: the alien walks in from off-screen left to the square
- * (as the previous action left it), does the action, then the screen cuts to the next scene.
+ * colour, throughout. The alien is on screen from the start and stays there: each action starts where the
+ * previous one left the alien and the square (the floor colour changes with each action).
  *
  * CURRENT ORDER OF ACTIONS (keep this list in sync with the list returned by buildTimeline):
- *   1. Push            - walks in, puts both hands on the square's side, pushes it back and forth (2x)
+ *   1. Push            - standing behind the square, puts both hands on its side, pushes it back and forth (2x)
  *                                                                [varies: push distance]
- *   2. Toss            - walks in to the square, picks it up, winds up and throws it; it lands on the
- *                        ground to the right                     [varies: throw height]
+ *   2. Toss            - picks the square up where it is, steps back with it, winds up and throws it; it lands
+ *                        on the ground to the right              [varies: throw height]
  *   3. Jump & squash   - one of four variations per trial (chances: JUMP_VARIATION_PROBS, or
  *                        CONFIG.JUMP_VARIATION_PROBS in experiment.js); each leaves it equally flat:
- *        typical      - walks in, jumps onto the square, squashes it flat and hops down behind it
- *        slight       - walks in, takes a few steps closer, hops onto it, squashes it flat and hops down
- *        alternative  - walks in, puts both hands on its side and pulls it out wider and flatter
- *        inconsistent - walks in, puts both hands on its side and tips it 90 degrees over towards the viewer
+ *        typical      - jumps onto the square from where it threw it, squashes it flat and hops down behind it
+ *        slight       - takes a few steps closer, hops onto it, squashes it flat and hops down
+ *        alternative  - steps up to it, puts both hands on its side and pulls it out wider and flatter
+ *        inconsistent - steps up to it, puts both hands on its side and tips it 90 degrees over towards the viewer
  *                                                                [varies: jump height, squash amount]
- *   4. Peel            - walks in to the squashed square, puts both hands on its side, lifts it, peels the
+ *   4. Peel            - steps up to the squashed square, puts both hands on its side, lifts it, peels the
  *                        whole skin (front face included) off from left to right, and drops the skin on the
  *                        ground                                  [varies: skin thickness]
  *   The square's size also varies (once per trial, the same in every scene).
@@ -24,8 +24,8 @@
  *   alien's robe is a random shade of a different family; floor colours are random pastels; no exact colour
  *   ever repeats.
  * Then, not an action:
- *   End result         - walks in to the peeled square, picks it up and raises it to its neck, where it wraps
- *                        round the neck like a scarf; then the tentacle on top of its head grows.
+ *   End result         - raises the peeled square it is holding to its neck, where it wraps round the neck
+ *                        like a scarf; then the tentacle on top of its head grows.
  *
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
@@ -125,10 +125,10 @@
   const SKIN = 0.04; // thickness of the peeled skin
   // The jump & squash scene comes in four variations; one is drawn per trial (see randomTrials). Each leaves
   // the square the same (squashed) height:
-  //   typical      - walks in, jumps onto the square from a distance and squashes it flat
-  //   slight       - walks in, takes a few steps closer, hops onto the square and squashes it flat
-  //   alternative  - walks in, grabs the square's side with both hands and pulls it out wider and flatter
-  //   inconsistent - walks in, grabs the square's side and tips it over towards the viewer
+  //   typical      - jumps onto the square from a distance and squashes it flat
+  //   slight       - takes a few steps closer, hops onto the square and squashes it flat
+  //   alternative  - steps up to the square, grabs its side with both hands and pulls it out wider and flatter
+  //   inconsistent - steps up to the square, grabs its side and tips it over towards the viewer
   const JUMP_VARIATIONS = ["typical", "slight", "alternative", "inconsistent"];
   // Default chance of each variation (relative weights; they don't have to add up to 1).
   // experiment.js passes its own CONFIG.JUMP_VARIATION_PROBS, which is the one to edit for the study.
@@ -512,8 +512,8 @@
 
   /**
    * List of [duration_s, action_label, state_fn(u in [0, 1]) -> state].
-   * obj: the one object (a square) used in every scene. Each action is its own scene: the alien walks in from
-   * off-screen left to the object (as the previous action left it), then acts; the next scene is a cut.
+   * obj: the one object (a square) used in every scene. The alien stays on screen throughout: each action
+   * starts where the previous one left the alien and the object.
    * pushStyle: how the alien moves the object in "1. Push":
    *   "arms"  - (default) feet stay planted; the arms (and a little body rock) push the object
    *   "glide" - alien and object slide together, feet gliding along the ground
@@ -535,8 +535,8 @@
 
     const groundAt = (o, oh, x) => ({ obj: o, obj_x: x, obj_bottom: 0, obj_h: oh });
 
-    // --- walk in from off-screen left, stopping with the hips at x1; `scene` is the object on the ground
-    const WALK_FROM = XLIM[0] - 0.7, WALK_SPEED = 1.3, STRIDE = 0.36, WALK_LIFT = 0.07;
+    // --- walking: the alien is on screen from the start and stays there, stepping between actions
+    const WALK_SPEED = 1.3, STRIDE = 0.36, WALK_LIFT = 0.07;
     // Gait with the hips at x, walking from x0 to x1. Feet are given as if facing right (a walk to the
     // left is drawn mirrored with face = -1); swing in [-1, 1] is how far the arms swing.
     const gait = (x, x0, x1) => {
@@ -566,9 +566,17 @@
       const g = gait(x, x0, x1);
       return pose(x, 0, g.crouch, 0.15 + 0.3 * g.swing, 0, { feet: g.feet, arm2: 0.3 - 0.3 * g.swing, ...scene });
     };
-    const walkIn = (label, x1, scene) => [(x1 - WALK_FROM) / WALK_SPEED, label, stepFn(WALK_FROM, x1, scene)];
     // feet for stepping backwards (still facing right) with the hips at x, going from x0 to x1 < x0
     const backFeet = (x, x0, x1) => gait(-x, -x0, -x1).feet.map(([fx, fy]) => [-fx, fy]).reverse();
+    // step backwards (still facing right) from x0 to x1 < x0
+    const backStepFn = (x0, x1, scene) => (u) => {
+      const x = lerp(x0, x1, u);
+      const g = gait(-x, -x0, -x1);
+      return pose(x, 0, g.crouch, 0.15 - 0.3 * g.swing, 0, { feet: backFeet(x, x0, x1), arm2: 0.3 + 0.3 * g.swing, ...scene });
+    };
+    // a segment stepping from x0 to x1: forwards if x1 is to the right, otherwise backwards (no turning round)
+    const stepTo = (label, x0, x1, scene) =>
+      [Math.abs(x1 - x0) / WALK_SPEED, label, x1 >= x0 ? stepFn(x0, x1, scene) : backStepFn(x0, x1, scene)];
     // blend between two poses (e in [0, 1]); scene gives the object fields
     const feetOf = (p) => p.feet || [[p.fig_x - 0.1, p.foot_y], [p.fig_x + 0.1, p.foot_y]];
     const blendPose = (p0, p1, e, scene) => {
@@ -650,10 +658,14 @@
       return { heldAt, bendDown, lift };
     };
 
-    // --- toss: the square lies on the ground just in front of where the alien stops (FIG_X)
-    const TOSS_X = FIG_X + pushPose(Q, hq)[1];
-    const ct = contact(Q, hq, TOSS_X);
+    // --- toss: pick the square up where the push left it (the alien is already there), step backwards
+    // with it to FIG_X, then throw it
+    const ct = contact(Q, hq);
     const pt = pickUp(ct, TOSS_Z);
+    const carryBack = (u) => {
+      const x = lerp(ct.behind, FIG_X, u), c = gait(-x, -ct.behind, -FIG_X).crouch;
+      return pose(x, 0, c, 1.3, 0, { feet: backFeet(x, ct.behind, FIG_X), obj: Q, ...held(x, 0, c, 1.3, hq) });
+    };
     const heldT = (c, a) => ({ obj: Q, ...held(FIG_X, 0, c, a, hq) });
     const hold = () => pose(FIG_X, 0, 0, 1.3, 0, heldT(0, 1.3));
     const windup = (u) => {
@@ -787,29 +799,32 @@
     const stoodTip = pose(qx, 0, 0, 0.15, 0, ground(Q, hs));
 
     const jumpSegs = {
-      typical: [walkIn(jump, FIG_X, startQ), [0.45, jump, crouchDown], [jump_t, jump, airborne], ...squashSegs],
+      // all start where the toss left the alien: standing at FIG_X, the square on the ground at LAND_X
+      typical: [[0.45, jump, crouchDown], [jump_t, jump, airborne], ...squashSegs],
       slight: [
-        walkIn(jump, FIG_X, startQ), [0.4, jump, () => pose(FIG_X, 0, 0, 0.15, 0, startQ)],
         [(HOP_X - FIG_X) / WALK_SPEED, jump, stepFn(FIG_X, HOP_X, startQ)],
         [0.35, jump, hopCrouch], [hopT, jump, hopAir], ...squashSegs,
       ],
       alternative: [
-        walkIn(jump, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
+        stepTo(jump, FIG_X, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
         [1.6, jump, pull], [0.3, jump, () => pulled], [0.6, jump, letGo(pulled, stoodStretch, stretchedEnd)],
         [1.0, jump, () => stoodStretch],
       ],
       inconsistent: [
-        walkIn(jump, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
+        stepTo(jump, FIG_X, qx, startQ), [0.5, jump, bendQ], [0.3, jump, cq.touching],
         [1.6, jump, tip], [0.3, jump, () => tipped], [0.6, jump, letGo(tipped, stoodTip, ground(Q, hs))],
         [1.0, jump, () => stoodTip],
       ],
     }[jumpVariation];
+    // where each variation leaves the alien standing
+    const jumpEndX = { typical: behind, slight: behind, alternative: qx - stretchGrow, inconsistent: qx }[jumpVariation];
 
-    // --- pick up the squashed square, then peel off the whole skin. It is as the jump & squash left it:
-    // hs tall, and wider if the "alternative" variation pulled it out.
+    // --- pick up the squashed square, then peel off the whole skin. It is where and as the jump & squash left
+    // it: hs tall, and wider if the "alternative" variation pulled it out (its right side stayed put).
     const slabGrow = jumpVariation === "alternative" ? stretchGrow : 0;
     const Qs = slabGrow ? makeObject("square", Q.color, Q.width + slabGrow, hs) : Q;
-    const cl = contact(Qs, hs);
+    const PEEL_X = LAND_X - slabGrow / 2;
+    const cl = contact(Qs, hs, PEEL_X);
     const bx = cl.behind;
     const HELD_Z = 3.55; // between the far arm (behind) and the near arm (in front)
     const { heldAt, bendDown, lift } = pickUp(cl, HELD_Z);
@@ -881,19 +896,18 @@
     const peeled = () => held_({ obj_xy: innerCW, obj_fill: flesh, extra: [pile] });
 
     // ======================================================================
-    // End result: the alien walks in to the peeled square (skin off), picks it up and raises it to its neck,
-    // where it wraps round the neck like a scarf: a band round the neck, one end hanging down the front and
-    // the other down the back. Then the tentacle on top of its head grows.
+    // End result: carrying on from the peel (the alien still holds the peeled square, the skin lies on the
+    // ground), it raises the square to its neck, where it wraps round the neck like a scarf: a band round the
+    // neck, one end hanging down the front and the other down the back. Then the tentacle on top of its head grows.
     // ======================================================================
     const END = SCENE_LABELS.end;
-    const SCARF_Z = 3.86;      // in front of the near arm (below the eyes and mouth, which it never reaches)
+    const SCARF_Z = HELD_Z;    // as held in the peel: behind the near arm, in front of the head (below the eyes
+                               // and mouth, which it never reaches)
     const SCARF_BACK_Z = 3.04; // the end down the back: behind the body and the far arm
     const ANTENNA_GROWN = 2.2; // the tentacle's stalk grows to this many times its usual length
     const Lp = makeObject("square", flesh, Qs.width - 2 * LAYER, hs - 2 * LAYER); // the peeled square
     const ih = Lp.height;
-    const ce = contact(Lp, ih);
-    const ex = ce.behind;
-    const pe = pickUp(ce, SCARF_Z);
+    const ex = bx;
     const upright = skeleton(ex, 0, 0, 0);
     const S = upright.shoulder, armRoot = upright.arms[0][0];
     // arm angle and length that put a palm at the target point
@@ -904,8 +918,8 @@
     const [nearA, nearL] = reachTo(add(S, [0.28, -0.02]));
     const [farA, farL] = reachTo(add(S, [0.34, 0.05]));
     const palmAt = (a, len) => palmOf(skeleton(ex, 0, 0, a, 0, null, null, ARM, len).arms[0]);
-    // the square's bottom-centre: in the near hand after the pick-up, then held across the front of the neck
-    const liftedAt = pe.heldAt(0, 1.3);
+    // the square's bottom-centre: in the near hand as the peel left it, then held across the front of the neck
+    const liftedAt = [base[0], base[1] + LAYER];
     const neckAt = [S[0] + 0.03, S[1] + 0.1 - ih];
     const gripFrom = sub(liftedAt, palmAt(1.3, ARM)), gripTo = sub(neckAt, palmAt(nearA, nearL));
 
@@ -928,7 +942,7 @@
     const slabNeck = resampleClosed(Lp.outline(neckAt[0], neckAt[1], ih));
     const frontLoop = resampleClosed(scarfFront);
     const scarf = (e) => {
-      const extra = [scarfShape(SCARF_Z, lerpPts(slabNeck, frontLoop, e))];
+      const extra = [pile, scarfShape(SCARF_Z, lerpPts(slabNeck, frontLoop, e))];
       if (e > 0.02) extra.push(scarfShape(SCARF_BACK_Z, scarfBack.map((p) => add(backRoot, mul(sub(p, backRoot), e)))));
       return { obj: null, extra };
     };
@@ -939,7 +953,7 @@
       const [x, b] = add(palmAt(a, len), lerpP(gripFrom, gripTo, e));
       return pose(ex, 0, 0, a, 0, {
         len1: len, arm2: lerp(1.45, farA, e), len2: lerp(ARM, farL, e),
-        obj: Lp, obj_x: x, obj_bottom: b, obj_h: ih, obj_z: SCARF_Z,
+        obj: Lp, obj_x: x, obj_bottom: b, obj_h: ih, obj_z: SCARF_Z, extra: [pile],
       });
     };
     const atNeck = (scene) => pose(ex, 0, 0, nearA, 0, { len1: nearL, arm2: farA, len2: farL, ...scene });
@@ -951,8 +965,6 @@
     const backOut = (u) => 1 + 2.70158 * (u - 1) ** 3 + 1.70158 * (u - 1) ** 2;
     const grow = (u) => standing({ antenna: lerp(1, ANTENNA_GROWN, backOut(u)) });
     const endSegs = [
-      walkIn(END, ex, groundAt(Lp, ih, LAND_X)),
-      [0.5, END, pe.bendDown], [0.3, END, ce.touching], [0.8, END, pe.lift],
       [0.9, END, raise], [1.4, END, wrap], [0.6, END, lowerArms], [0.5, END, () => standing()],
       [1.4, END, grow], [1.5, END, () => standing({ antenna: ANTENNA_GROWN })],
     ];
@@ -963,13 +975,13 @@
     for (let i = 0; i < PUSH_REPS; i++) pushes.push([dur, push, slide(0, dist)], [dur, push, slide(dist, 0)]);
 
     return [
-      walkIn(push, behind, ground(Q, hq)),
-      [0.5, push, bend], [0.3, push, cp.touching], ...pushes, [0.5, push, straighten], [1.0, push, done],
-      walkIn(toss, FIG_X, groundAt(Q, hq, TOSS_X)),
+      // the alien starts on screen, standing behind the square
+      [0.6, push, done],
+      [0.5, push, bend], [0.3, push, cp.touching], ...pushes, [0.5, push, straighten], [0.6, push, done],
       [0.5, toss, pt.bendDown], [0.3, toss, ct.touching], [0.8, toss, pt.lift],
-      [0.5, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
+      [(ct.behind - FIG_X) / WALK_SPEED, toss, carryBack], [0.3, toss, hold], [0.4, toss, windup], [0.25, toss, throwFn], [flight_t, toss, flight], [0.6, toss, rest],
       ...jumpSegs,
-      walkIn(peel, bx, ground(Qs, hs)),
+      stepTo(peel, jumpEndX, bx, groundAt(Qs, hs, PEEL_X)),
       [0.5, peel, bendDown], [0.3, peel, cl.touching], [0.8, peel, lift], [0.3, peel, () => held_({ obj_xy: outerCW })],
       [0.5, peel, reachPeel], [2.2, peel, peeling], [0.8, peel, dropPeel], [1.2, peel, peeled],
       ...endSegs,

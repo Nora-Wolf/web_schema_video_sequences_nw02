@@ -25,10 +25,10 @@ const CONFIG = {
   // These are relative weights, so they don't have to add up to 1 (e.g. 3/1/1/1 = 50%/16.7%/16.7%/16.7%).
   // Set one to 0 to never show it. The version shown is saved in the data as jump_variation.
   JUMP_VARIATION_PROBS: {
-    typical: 0.25,      // walks in, jumps onto the square from a distance and squashes it flat
-    slight: 0.25,       // walks in, takes a few steps closer, hops onto the square and squashes it flat
-    alternative: 0.25,  // walks in, grabs the square's side and pulls it out wider and flatter
-    inconsistent: 0.25, // walks in, grabs the square's side and tips it over towards the viewer
+    typical: 0.25,      // jumps onto the square from a distance and squashes it flat
+    slight: 0.25,       // takes a few steps closer, hops onto the square and squashes it flat
+    alternative: 0.25,  // steps up to the square, grabs its side and pulls it out wider and flatter
+    inconsistent: 0.25, // steps up to the square, grabs its side and tips it over towards the viewer
   },
 
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
