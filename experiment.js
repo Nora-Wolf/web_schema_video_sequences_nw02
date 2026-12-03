@@ -61,8 +61,8 @@ const CONFIG = {
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
   DATAPIPE_EXPERIMENT_ID: "eYEAkMxKoK37",
-  // Put at the start of every data file name, e.g. RANG_NW_02-code125738-2026-12-03-190415-block1.csv
-  STUDY_NAME: "RANG_NW_02",
+  // Put at the start of every data file name, e.g. RANGNW02_125738_A_20261203-190415_block1.csv
+  STUDY_NAME: "RANGNW02",
 
   // Where to send participants when they finish. Any %SURVEY_CODE% in it is replaced with the participant's
   // SONA survey code, so SONA can grant credit automatically. For SONA, copy the "client-side completion URL"
@@ -710,14 +710,14 @@ const SKIP_MEMORY_LABEL = "Skip the rest of this memory test (test only)";
 
 // ---- saving to DataPipe (see CONFIG.DATAPIPE_EXPERIMENT_ID) ----
 // The data so far is uploaded after each block's memory test, without making the participant wait, so the data of
-// people who stop part-way is kept; the full data is uploaded at the end. All of a session's files start with
-// <STUDY_NAME>-code<participant id>-<start date and time, UTC, YYYY-MM-DD-HHMMSS>, e.g.
-// RANG_NW_02-code125738-2026-12-03-190415-block1.csv, then -block2, -block3, -complete. Each file holds everything up
-// to that point, so for each participant use the "-complete" file, or else the highest "-block<b>" one (the
-// participant stopped during the next block). Hyphens separate the parts so the name stays readable even if a
-// download tool strips underscores. Local test runs download one CSV at the end, named <fileStem>-local.csv.
-const fileStem = `${CONFIG.STUDY_NAME}-code${participantId}-` +
-  studyStart.toISOString().slice(0, 19).replace("T", "-").replace(/:/g, "");
+// people who stop part-way is kept; the full data is uploaded at the end. Files are named
+// <STUDY_NAME>_<survey code>_<version A/B>_<start date-time, UTC, YYYYMMDD-HHMMSS>_<part>.csv, e.g.
+// RANGNW02_125738_A_20261203-190415_block1.csv, then _block2, _block3, _complete (_block1-try2 etc. if an upload
+// had to be retried). Each file holds everything up to that point, so for each participant use the "_complete"
+// file, or else the highest "_block<b>" one (the participant stopped during the next block). Local test runs
+// download one CSV at the end, named <fileStem>_local.csv.
+const fileStem = [CONFIG.STUDY_NAME, participantId, version,
+  studyStart.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")].join("_");
 const uploadCsv = (name, attempt = 1) =>
   fetch("https://pipe.jspsych.org/api/data/", {
     method: "POST",
@@ -725,7 +725,7 @@ const uploadCsv = (name, attempt = 1) =>
     body: JSON.stringify({
       experimentID: CONFIG.DATAPIPE_EXPERIMENT_ID,
       // a retry gets its own name, in case the earlier attempt did arrive (DataPipe won't overwrite a file)
-      filename: `${fileStem}-${name}${attempt > 1 ? `-try${attempt}` : ""}.csv`,
+      filename: `${fileStem}_${name}${attempt > 1 ? `-try${attempt}` : ""}.csv`,
       data: jsPsych.data.get().csv(),
     }),
   })
@@ -992,7 +992,7 @@ if (saveLocally) {
       ? "<p>Local test run: the data will download to this computer as a CSV (nothing is sent to DataPipe).</p>"
       : "<p>Test mode: no DataPipe ID is set, so the data will download to this computer as a CSV.</p>",
     choices: ["Download data"],
-    on_finish: () => jsPsych.data.get().localSave("csv", `${fileStem}-local.csv`),
+    on_finish: () => jsPsych.data.get().localSave("csv", `${fileStem}_local.csv`),
   });
 } else {
   timeline.push({
@@ -1008,7 +1008,7 @@ if (saveLocally) {
             "<p>Sorry, your responses could not be uploaded. Please download them and send the file to the researcher.</p>" +
             '<button class="jspsych-btn" id="dl">Download data</button>';
           document.getElementById("dl").onclick = () => {
-            jsPsych.data.get().localSave("csv", `${fileStem}-complete.csv`);
+            jsPsych.data.get().localSave("csv", `${fileStem}_complete.csv`);
             jsPsych.finishTrial({ phase: "save", saved: false });
           };
         });
