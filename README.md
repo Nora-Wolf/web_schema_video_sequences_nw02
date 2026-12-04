@@ -116,6 +116,11 @@ feature and asks the question for that type (`QUESTION`). Rows with `phase = mem
 `probe_type` (target / lure), `memory_outcome` (hit / miss / false_alarm / correct_rejection), the studied
 values (`squash_variation`, `object_color`, `squash_amount`) and the probe's (`probe_...`).
 Every sequence has a different alien style while there are styles left (24), so each alien cues one sequence.
+Every sequence also has its own background scene (`CONFIG.BACKGROUNDS`, on by default): 24 scenes, e.g. blue trees,
+spaceships, green moon system, purple mountains, none repeated while any are left. The scene is drawn faintly behind
+the stage, above the floor line (the floor stays white), in the video, behind the alien in the memory-test cue (shown
+as the whole stage, so the scene is visible) and in the clip, so the alien and the place together cue the sequence.
+Target and lure share the sequence's background. The free recall aliens stay on white. Saved as `background`.
 
 ### How many sequences, targets and lures: version A vs version B
 Every participant sees 24 sequences. Each sequence is tested on one type (action or color) and gives 2 probes: 1
@@ -193,7 +198,7 @@ on those 8 videos, then (except after the last block) a "next block" screen.
 
 **Example: version A, `?seed=12345&version=A`.**
 
-The 24 videos in the order they're shown (the alien is the cue in the memory test):
+The 24 videos in the order they're shown (the alien and the background are the cue in the memory test):
 
 | # | Block | Alien | Squash variation | Tested on | Object color |
 |---|---|---|---|---|---|

@@ -23,6 +23,9 @@
        x 1/3-2/3, y 0.25-0.95), so the text and button around it fit on a laptop screen */
     .recall-alien, .alien-still { position: relative; width: 180px; height: 370px; overflow: hidden; margin: 8px auto; }
     .recall-alien canvas, .alien-still canvas { position: absolute; width: 540px; height: auto; aspect-ratio: 768 / 720; left: -180px; top: -125px; }
+    /* memory-test cue with backgrounds (CONFIG.BACKGROUNDS): the whole stage, smaller, so the background shows */
+    .cue-scene { width: 400px; max-width: 100%; margin: 8px auto; }
+    .cue-scene canvas { width: 100%; height: auto; aspect-ratio: 768 / 720; display: block; }
     .recall-steps { display: grid; grid-template-columns: repeat(5, 1fr); gap: 10px; text-align: left; margin: 8px 0 16px; }
     .recall-step { display: flex; flex-direction: column; gap: 4px; }
     @media (max-width: 640px) { .recall-steps { grid-template-columns: 1fr; } }
@@ -35,7 +38,7 @@
   </style>
 </head>
 <body>
-  <script src="animation.js?v=32"></script>
-  <script src="experiment.js?v=40"></script>
+  <script src="animation.js?v=33"></script>
+  <script src="experiment.js?v=41"></script>
 </body>
 </html>

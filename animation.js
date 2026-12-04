@@ -32,6 +32,8 @@
  *   The square is a random shade of a random colour family (red, orange, yellow, green, blue, purple); the
  *   alien's robe is a random shade of a second family (never the same family in a trial); no exact shade ever
  *   repeats in the experiment (object or robe). The floor is white.
+ *   Each trial has its own background scene behind the stage (BACKGROUNDS, e.g. blue trees, spaceships, green moon
+ *   system, purple mountains; 24 of them, none repeated while any are left), drawn faintly above the floor line.
  * Then, not an action:
  *   End result         - places the peeled square it is holding across the front of its neck with its near
  *                        (left) hand, moves that hand forward to the square's front end and pushes it back round
@@ -47,20 +49,21 @@
  * Every frame is a list of filled outlines sorted by z-order, drawn on a <canvas>.
  *
  * Public API (window.AlienAnim):
- *   ALIENS, RECALL_ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
+ *   BACKGROUND_NAMES (the background scenes), ALIENS, RECALL_ALIENS, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
  *   SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS
  *   makeObject(shape, color)            -> one object
- *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, vary, squash, level}, ...]; floor =
- *                                          floor colour (white), vary = {object|action: {param:
+ *   randomTrials(n, seed, alienName, opts) -> [{style, obj, floor, background, vary, squash, level}, ...]; floor =
+ *                                          floor colour (white), background = background name, vary = {object|action: {param:
  *                                          factor}}, squash = squash variation, level = "min"/"mid"/"max" for the test
  *                                          sequences from opts.levels, else ""; the array's extraAliens property
  *                                          holds opts.extraAliens more alien styles; opts = {extraAliens, squashProbs, squashExact,
- *                                          squash, squashEach, levels}
+ *                                          squash, squashEach, levels, backgrounds}
  *   play(canvas, style, obj, opts)      -> Promise resolving to {duration_s, frames, max_frame_gap_ms} when the animation ends;
- *                                          opts = {push, floor, vary, squash, scenes}; scenes (optional, e.g.
+ *                                          opts = {push, floor, background, vary, squash, scenes}; scenes (optional, e.g.
  *                                          ["squash"]) plays only those scenes (used for the memory test clips)
- *   drawAlien(canvas, style, floor)     -> draws a still of the alien on its own (no object), standing on the floor
- *   drawSquashResult(canvas, style, obj, opts) -> a still of the end result of the squash (opts = {floor, vary,
+ *   drawAlien(canvas, style, floor, background) -> draws a still of the alien on its own (no object), standing on
+ *                                          the floor, in front of the background (optional)
+ *   drawSquashResult(canvas, style, obj, opts) -> a still of the end result of the squash (opts = {floor, background, vary,
  *                                          squash}): the squashed square with the alien standing beside it, i.e.
  *                                          the moment the alien has stepped up to it for the peel (after the
  *                                          "alternative" variation it steps back out from in front of the square,
@@ -1396,6 +1399,339 @@
   const H = (YLIM[1] - YLIM[0]) * PX_PER_UNIT;      // 720
   const PT = 100 / 72;                              // points -> px at 100 dpi
 
+  // ===========================================================================
+  // Backgrounds: every sequence gets its own scene behind the stage (see randomTrials), an extra cue for the
+  // memory test besides the alien. The scenery is drawn only above the floor line (the floor stays white, so the
+  // action area looks the same in every trial), in light colours, and washed with white (BG_FADE) so the alien
+  // and the square stand out from it.
+  // ===========================================================================
+  const BG_FADE = 0.3;
+  const BX0 = XLIM[0] - 0.3, BX1 = XLIM[1] + 0.3; // drawn a little past the stage edges
+
+  /** Drawing helpers for a background, in stage units (x right, y up from the floor line). */
+  function bgPainter(ctx, X, Y, k) {
+    const path = (pts, closed = true) => {
+      ctx.beginPath();
+      pts.forEach(([x, y], i) => (i ? ctx.lineTo(X(x), Y(y)) : ctx.moveTo(X(x), Y(y))));
+      if (closed) ctx.closePath();
+    };
+    const fill = (c) => { ctx.fillStyle = c; ctx.fill(); };
+    const stroke = (c, w) => { ctx.strokeStyle = c; ctx.lineWidth = w * k; ctx.lineCap = "round"; ctx.lineJoin = "round"; ctx.stroke(); };
+    const g = {
+      sky(top, bottom) {
+        const gr = ctx.createLinearGradient(0, Y(YLIM[1]), 0, Y(0));
+        gr.addColorStop(0, top);
+        gr.addColorStop(1, bottom);
+        ctx.fillStyle = gr;
+        ctx.fillRect(0, 0, W, Y(0));
+      },
+      poly(pts, c) { path(pts); fill(c); },
+      // a skyline: the points, closed down to the floor line at both stage edges
+      ground(pts, c) { g.poly([[BX0, 0], [BX0, pts[0][1]], ...pts, [BX1, pts[pts.length - 1][1]], [BX1, 0]], c); },
+      // rolling hills: base + amp * sin(freq * x + phase), closed down to the floor line
+      wave(base, amp, freq, phase, c) {
+        const pts = [];
+        for (let x = BX0; x <= BX1 + 1e-9; x += 0.05) pts.push([x, base + amp * Math.sin(freq * x + phase)]);
+        g.ground(pts, c);
+      },
+      rect(x0, y0, x1, y1, c) { g.poly([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], c); },
+      circle(x, y, r, c) { ctx.beginPath(); ctx.arc(X(x), Y(y), r * k, 0, 2 * PI); fill(c); },
+      ellipse(x, y, rx, ry, c, rot = 0) { ctx.beginPath(); ctx.ellipse(X(x), Y(y), rx * k, ry * k, -rot, 0, 2 * PI); fill(c); },
+      // part of an ellipse's outline, from angle a0 to a1 (anticlockwise, in stage terms)
+      ellipseLine(x, y, rx, ry, rot, a0, a1, c, w) { ctx.beginPath(); ctx.ellipse(X(x), Y(y), rx * k, ry * k, -rot, -a0, -a1, true); stroke(c, w); },
+      line(pts, c, w) { path(pts, false); stroke(c, w); },
+      arc(x, y, r, a0, a1, c, w) { ctx.beginPath(); ctx.arc(X(x), Y(y), r * k, -a0, -a1, true); stroke(c, w); },
+      alpha(a) { ctx.globalAlpha = a; },
+      // small dots scattered over the upper sky (the same every frame: seeded)
+      stars(n, c, seed, y0 = 2.2) {
+        const r = mulberry32(seed);
+        for (let i = 0; i < n; i++) g.circle(lerp(XLIM[0], XLIM[1], r()), lerp(y0, YLIM[1], r()), 0.015 + 0.02 * r(), c);
+      },
+    };
+    return g;
+  }
+
+  // reusable pieces of scenery
+  const cloud = (g, x, y, s, c = "#ffffff") => {
+    g.circle(x - 0.25 * s, y, 0.2 * s, c); g.circle(x + 0.25 * s, y, 0.22 * s, c);
+    g.circle(x, y + 0.1 * s, 0.28 * s, c); g.ellipse(x, y - 0.08 * s, 0.45 * s, 0.12 * s, c);
+  };
+  const mountain = (g, x, h, w, c) => g.poly([[x - w, 0], [x, h], [x + w, 0]], c);
+
+  const BACKGROUNDS = [
+    { name: "blue trees", draw(g) {
+      g.sky("#d9ecff", "#f4f9ff");
+      g.wave(0.9, 0.15, 1.3, 0.5, "#c3d8f0");
+      for (const [x, h, r] of [[-1.15, 1.2, 0.42], [-0.35, 1.7, 0.5], [0.55, 1.1, 0.38], [1.45, 1.9, 0.55], [2.35, 1.3, 0.45], [3.15, 1.6, 0.48]]) {
+        g.rect(x - 0.06, 0, x + 0.06, h, "#8d6e55");
+        g.circle(x - 0.5 * r, h - 0.1, 0.7 * r, "#3f74bd");
+        g.circle(x + 0.5 * r, h - 0.05, 0.7 * r, "#3f74bd");
+        g.circle(x, h + 0.2, r, "#4f86cf");
+        g.circle(x - 0.2 * r, h + 0.2 + 0.35 * r, 0.4 * r, "#7aa8e6");
+      }
+    } },
+    { name: "spaceships", draw(g) {
+      g.sky("#e6e0ff", "#f8f6ff");
+      g.stars(30, "#c4b8f5", 11);
+      g.wave(0.35, 0.08, 2, 0, "#d7d0f0");
+      for (const [x, y, s] of [[-0.6, 3.4, 1.6], [1.4, 3.75, 1.1], [2.65, 2.75, 1.7], [0.6, 2.35, 0.8]]) {
+        g.ellipse(x, y + 0.07 * s, 0.22 * s, 0.17 * s, "#a9def7");
+        g.ellipse(x, y, 0.52 * s, 0.11 * s, "#7f879c");
+        g.ellipse(x, y + 0.03 * s, 0.4 * s, 0.05 * s, "#b9c0d1");
+        for (const d of [-0.32, -0.11, 0.11, 0.32]) g.circle(x + d * s, y - 0.035 * s, 0.035 * s, "#ffcf3d");
+      }
+    } },
+    { name: "green moon system", draw(g) {
+      g.sky("#dfe9ea", "#f5fafa");
+      g.stars(25, "#bcd6bd", 23);
+      g.ellipseLine(2.35, 3.05, 1.5, 0.55, 0.2, 0, 2 * PI, "#b5d8b5", 0.02);
+      g.circle(2.35, 3.05, 0.8, "#69b86a");
+      g.circle(2.15, 3.3, 0.45, "#7fc77f");
+      g.circle(2.7, 2.75, 0.18, "#58a85a");
+      g.circle(1.95, 2.65, 0.1, "#58a85a");
+      g.circle(0.4, 3.6, 0.24, "#9bd49b");
+      g.circle(-0.8, 2.85, 0.17, "#4f9e52");
+      g.circle(1.0, 2.35, 0.12, "#b5e2b0");
+      g.circle(-0.2, 3.85, 0.08, "#7cc47c");
+      g.wave(0.3, 0.06, 1.6, 1, "#cfe3d0");
+    } },
+    { name: "purple mountains", draw(g) {
+      g.sky("#efe4f7", "#fbf7fd");
+      g.ground([[-1.8, 1.2], [-1.0, 2.6], [-0.4, 1.7], [0.4, 3.0], [1.1, 1.9], [1.9, 2.8], [2.6, 1.8], [3.3, 2.5], [3.7, 1.6]], "#c7aee0");
+      g.ground([[-1.8, 0.6], [-0.8, 1.6], [0.0, 0.9], [0.9, 1.8], [1.7, 0.8], [2.5, 1.5], [3.7, 0.7]], "#9c78c4");
+    } },
+    { name: "pink crystals", draw(g) {
+      g.sky("#fdeaf2", "#fff8fb");
+      for (const [x, w, h, t] of [[-1.1, 0.35, 1.6, -0.15], [-0.75, 0.28, 1.0, 0.2], [0.3, 0.4, 2.2, 0.1], [0.75, 0.3, 1.3, 0.3],
+        [1.9, 0.45, 1.8, -0.2], [2.3, 0.3, 1.1, 0.15], [3.0, 0.4, 2.0, 0.05]]) {
+        g.poly([[x - w / 2, 0], [x + w / 2, 0], [x + w / 2 + t, h * 0.8], [x + t, h], [x - w / 2 + t, h * 0.8]], "#f19bc0");
+        g.poly([[x, 0], [x + w / 2, 0], [x + w / 2 + t, h * 0.8], [x + t, h]], "#f7c3da");
+      }
+    } },
+    { name: "red mushrooms", draw(g) {
+      g.sky("#fff0e8", "#fffaf6");
+      g.wave(0.2, 0.05, 2, 0, "#f2dccf");
+      for (const [x, h, r] of [[-1.0, 1.3, 0.6], [0.2, 0.8, 0.4], [1.3, 1.7, 0.75], [2.6, 1.1, 0.55], [3.25, 0.6, 0.3]]) {
+        g.rect(x - 0.15 * r, 0, x + 0.15 * r, h, "#f1e2c6");
+        g.poly(linspace(0, PI, 24).map((a) => [x + r * Math.cos(a), h + 0.65 * r * Math.sin(a)]), "#d9574a");
+        g.circle(x - 0.45 * r, h + 0.25 * r, 0.1 * r, "#fff6ee");
+        g.circle(x + 0.1 * r, h + 0.45 * r, 0.12 * r, "#fff6ee");
+        g.circle(x + 0.55 * r, h + 0.18 * r, 0.08 * r, "#fff6ee");
+      }
+    } },
+    { name: "orange volcanoes", draw(g) {
+      g.sky("#ffe9d6", "#fff7ef");
+      for (const [x, h, wt, wb] of [[0.0, 2.3, 0.3, 1.6], [2.5, 1.5, 0.22, 1.1]]) {
+        for (const [dx, dy, r] of [[0.05, 0.35, 0.2], [0.25, 0.75, 0.28], [0.05, 1.2, 0.34]]) g.circle(x + dx, h + dy, r * wt / 0.3, "#d8d0c9");
+        g.poly([[x - wb, 0], [x - wt, h], [x + wt, h], [x + wb, 0]], "#d88a4f");
+        g.poly([[x - wt, h], [x + wt, h], [x + wt * 0.4, h - 0.35], [x, h - 0.15], [x - wt * 0.5, h - 0.45]], "#f5b942");
+      }
+    } },
+    { name: "yellow city", draw(g) {
+      g.sky("#fff8d9", "#fffdf3");
+      [[-1.4, 0.5, 1.6, 1], [-0.8, 0.35, 2.4, 0], [-0.35, 0.6, 1.2, 1], [0.45, 0.4, 2.9, 0], [1.0, 0.55, 1.7, 1],
+        [1.75, 0.3, 2.2, 0], [2.2, 0.6, 1.4, 1], [2.95, 0.4, 2.6, 0]].forEach(([x0, w, h, dome], i) => {
+        const x = x0 + w / 2;
+        if (dome) g.circle(x, h, w / 2, "#f0d878");
+        else { g.line([[x, h], [x, h + 0.35]], "#c9a42c", 0.03); g.circle(x, h + 0.38, 0.05, "#c9a42c"); }
+        g.rect(x0, 0, x0 + w, h, i % 2 ? "#d4ad32" : "#e6c34a");
+        for (let y = 0.3; y < h - 0.15; y += 0.35) for (let wx = x0 + 0.1; wx < x0 + w - 0.12; wx += 0.18) g.rect(wx, y, wx + 0.08, y + 0.14, "#fff1b8");
+      });
+    } },
+    { name: "green cacti", draw(g) {
+      g.sky("#fff3d6", "#fffbf0");
+      g.circle(-0.6, 3.5, 0.35, "#ffd98a");
+      g.wave(0.5, 0.15, 1.1, 0.3, "#f0d9a6");
+      g.wave(0.25, 0.1, 1.7, 2, "#e8cc90");
+      for (const [x, h, s] of [[-1.0, 1.8, 1], [0.7, 1.2, 0.8], [1.9, 2.2, 1.1], [3.0, 1.0, 0.7]]) {
+        g.line([[x, 0], [x, h]], "#5e9e5e", 0.22 * s);
+        g.line([[x, h * 0.45], [x - 0.3 * s, h * 0.45], [x - 0.3 * s, h * 0.75]], "#5e9e5e", 0.15 * s);
+        g.line([[x, h * 0.6], [x + 0.28 * s, h * 0.6], [x + 0.28 * s, h * 0.85]], "#5e9e5e", 0.15 * s);
+      }
+    } },
+    { name: "floating islands", draw(g) {
+      g.sky("#d8f0ff", "#f3fbff");
+      cloud(g, 0.0, 3.6, 0.8); cloud(g, 3.0, 3.7, 0.6);
+      g.wave(0.25, 0.05, 2, 0, "#c6e3f2");
+      for (const [x, y, w] of [[-0.8, 2.8, 0.55], [1.2, 3.4, 0.4], [2.6, 2.4, 0.6], [0.5, 1.9, 0.3]]) {
+        g.poly([[x - w, y], [x + w, y], [x + 0.15 * w, y - 1.0 * w], [x - 0.2 * w, y - 0.7 * w]], "#b48a6a");
+        g.ellipse(x, y, w * 1.03, 0.12 * w, "#7fc77a");
+        g.rect(x + 0.3 * w - 0.02, y, x + 0.3 * w + 0.02, y + 0.35 * w, "#8d6e55");
+        g.circle(x + 0.3 * w, y + 0.45 * w, 0.2 * w, "#5fae5a");
+      }
+    } },
+    { name: "ocean sunset", draw(g) {
+      g.sky("#ffcfb3", "#ffeedd");
+      g.circle(1.0, 1.45, 0.8, "#ffb46b");
+      g.rect(BX0, 0, BX1, 1.4, "#8ac0dc");
+      for (const [y, w] of [[1.25, 0.5], [1.05, 0.4], [0.85, 0.32], [0.65, 0.25], [0.45, 0.18]]) g.line([[1.0 - w, y], [1.0 + w, y]], "#ffd1a1", 0.04);
+      const r = mulberry32(5);
+      for (let i = 0; i < 14; i++) { const x = lerp(XLIM[0], XLIM[1], r()), y = lerp(0.2, 1.3, r()); if (Math.abs(x - 1) > 0.6) g.line([[x - 0.12, y], [x + 0.12, y]], "#b3d9ea", 0.03); }
+    } },
+    { name: "sand pyramids", draw(g) {
+      g.sky("#fdf0d4", "#fffaf0");
+      for (const [x, h] of [[-0.6, 1.6], [1.3, 2.4], [2.9, 1.2]]) {
+        const w = h * 0.9;
+        g.poly([[x - w, 0], [x, h], [x + w * 0.35, 0]], "#e6c47f");
+        g.poly([[x + w * 0.35, 0], [x, h], [x + w, 0]], "#c9a35c");
+      }
+      g.wave(0.15, 0.04, 2, 0, "#efdcae");
+    } },
+    { name: "pine forest", draw(g) {
+      g.sky("#e4f3e8", "#f7fcf8");
+      const r = mulberry32(13);
+      const pine = (x, h, w, c) => {
+        g.rect(x - 0.04, 0, x + 0.04, h * 0.3, "#7a5c45");
+        for (let j = 0; j < 3; j++) { const y = h * (0.2 + 0.25 * j); g.poly([[x - w * (1 - 0.25 * j), y], [x + w * (1 - 0.25 * j), y], [x, y + h * 0.4]], c); }
+      };
+      for (let x = -1.5; x < 3.6; x += 0.45) pine(x, 1.2 + 0.6 * r(), 0.3, "#9ccaa8");
+      for (let x = -1.3; x < 3.6; x += 0.9) pine(x + 0.2 * r(), 2.0 + 0.8 * r(), 0.45, "#4e8c62");
+    } },
+    { name: "rock arches", draw(g) {
+      g.sky("#fde6d8", "#fff6f0");
+      g.ground([[-1.8, 1.4], [-0.7, 1.4], [-0.5, 0.8], [2.0, 0.8], [2.2, 1.9], [3.7, 1.9]], "#eebfa3");
+      g.arc(0.9, 0, 1.3, 0, PI, "#c46f4b", 0.45);
+      g.arc(2.9, 0, 0.6, 0, PI, "#c46f4b", 0.28);
+      g.poly([[-1.2, 0], [-1.1, 1.0], [-0.95, 1.1], [-0.85, 0]], "#c46f4b");
+    } },
+    { name: "flower hills", draw(g) {
+      g.sky("#e9f6ff", "#f8fcff");
+      cloud(g, 2.4, 3.5, 0.7, "#ffffff");
+      g.wave(1.0, 0.25, 1.2, 0, "#b9e3a9");
+      g.wave(0.5, 0.2, 1.6, 2, "#98d28a");
+      const r = mulberry32(17), cols = ["#f7a6c8", "#fff3a0", "#ffffff"];
+      for (let i = 0; i < 40; i++) { const x = lerp(XLIM[0], XLIM[1], r()); g.circle(x, lerp(0.06, 0.32 + 0.2 * Math.sin(1.6 * x + 2), r()), 0.06 + 0.03 * r(), cols[i % 3]); }
+    } },
+    { name: "hot-air balloons", draw(g) {
+      g.sky("#dff4f7", "#f6fcfd");
+      g.wave(0.35, 0.1, 1.4, 0.7, "#cbe6d9");
+      for (const [x, y, s] of [[-0.9, 3.1, 1], [0.95, 3.6, 0.7], [2.45, 2.7, 1.15], [0.2, 2.3, 0.5]]) {
+        g.line([[x - 0.28 * s, y - 0.3 * s], [x - 0.08 * s, y - 0.7 * s]], "#8a7a6a", 0.012);
+        g.line([[x + 0.28 * s, y - 0.3 * s], [x + 0.08 * s, y - 0.7 * s]], "#8a7a6a", 0.012);
+        g.ellipse(x, y, 0.38 * s, 0.45 * s, "#5fbfb9");
+        g.ellipse(x, y, 0.14 * s, 0.45 * s, "#a6e0dc");
+        g.rect(x - 0.09 * s, y - 0.82 * s, x + 0.09 * s, y - 0.68 * s, "#a9825e");
+      }
+    } },
+    { name: "palm trees", draw(g) {
+      g.sky("#ffe7c8", "#fff6ea");
+      g.circle(2.6, 2.2, 0.45, "#ffcf8a");
+      g.wave(0.2, 0.05, 1.5, 0, "#f3dcb0");
+      for (const [x, h, lean] of [[-0.9, 2.3, 0.3], [0.4, 1.6, -0.25], [1.6, 2.6, 0.35], [3.0, 1.9, -0.3]]) {
+        const trunk = linspace(0, 1, 12).map((t) => [x + lean * t * t, h * t]);
+        g.line(trunk, "#a37b55", 0.12);
+        const [tx, ty] = trunk[trunk.length - 1];
+        for (const a of [0.25, 0.85, PI - 0.85, PI - 0.25, PI / 2 + 0.15]) {
+          g.ellipse(tx + 0.38 * Math.cos(a), ty + 0.38 * Math.sin(a) - 0.12, 0.42, 0.08, "#5fa865", a < PI / 2 ? a - 0.35 : a + 0.35);
+        }
+      }
+    } },
+    { name: "windmills", draw(g) {
+      g.sky("#e6f1fb", "#f7fbfe");
+      g.wave(0.9, 0.3, 1.0, 0.3, "#cfe0b2");
+      for (const [x, h, a0] of [[-0.6, 2.0, 0.3], [2.2, 2.4, 0.9]]) {
+        g.poly([[x - 0.2, 0], [x + 0.2, 0], [x + 0.11, h], [x - 0.11, h]], "#e9dfcc");
+        g.poly([[x - 0.14, h], [x + 0.14, h], [x, h + 0.2]], "#b07d62");
+        for (let j = 0; j < 4; j++) {
+          const a = a0 + (j * PI) / 2, hub = [x, h + 0.05];
+          g.line([hub, [x + 0.65 * Math.cos(a), h + 0.05 + 0.65 * Math.sin(a)]], "#8c7b6b", 0.035);
+          g.line([[x + 0.2 * Math.cos(a), h + 0.05 + 0.2 * Math.sin(a)], [x + 0.62 * Math.cos(a), h + 0.05 + 0.62 * Math.sin(a)]], "#d9cbb5", 0.11);
+        }
+        g.circle(x, h + 0.05, 0.05, "#8c7b6b");
+      }
+      g.wave(0.4, 0.15, 1.5, 1.5, "#b9d595");
+    } },
+    { name: "giant flowers", draw(g) {
+      g.sky("#f1faea", "#fbfdf8");
+      g.wave(0.2, 0.06, 2, 0, "#cfe8c0");
+      for (const [x, h, r] of [[-1.0, 2.2, 0.35], [0.0, 1.5, 0.28], [1.0, 2.8, 0.4], [2.1, 1.8, 0.32], [3.0, 2.5, 0.36]]) {
+        g.line([[x, 0], [x, h]], "#6ba86b", 0.06);
+        g.ellipse(x + 0.15, h * 0.35, 0.18, 0.06, "#6ba86b", 0.5);
+        for (let j = 0; j < 8; j++) { const a = (j * PI) / 4; g.ellipse(x + 0.6 * r * Math.cos(a), h + 0.6 * r * Math.sin(a), 0.5 * r, 0.25 * r, "#f4a65f", a); }
+        g.circle(x, h, 0.42 * r, "#ffd166");
+      }
+    } },
+    { name: "ringed planet", draw(g) {
+      g.sky("#dcefef", "#f4fafa");
+      g.stars(40, "#b2d6d6", 29);
+      g.ellipseLine(1.0, 3.0, 1.35, 0.3, 0.25, 0, PI, "#a8d8d6", 0.12);
+      g.circle(1.0, 3.0, 0.7, "#4fa9a7");
+      g.ellipseLine(1.0, 3.0, 1.35, 0.3, 0.25, PI, 2 * PI, "#a8d8d6", 0.12);
+      g.circle(-0.8, 2.2, 0.15, "#7cc1bf");
+      g.wave(0.3, 0.08, 1.8, 0.5, "#c4dede");
+    } },
+    { name: "snowy peaks", draw(g) {
+      g.sky("#e8f0f7", "#f8fbfd");
+      for (const [x, h, w] of [[-0.1, 2.6, 1.0], [1.9, 2.0, 0.9], [3.4, 1.6, 0.7]]) mountain(g, x, h, w, "#bcc7d3");
+      for (const [x, h, w] of [[-1.0, 2.2, 1.1], [0.9, 3.1, 1.3], [2.8, 2.5, 1.2]]) {
+        mountain(g, x, h, w, "#97a6b6");
+        g.poly([[x - w * 0.3, h * 0.7], [x - w * 0.12, h * 0.77], [x, h * 0.68], [x + w * 0.12, h * 0.76], [x + w * 0.3, h * 0.7], [x, h]], "#ffffff");
+      }
+    } },
+    { name: "rockets", draw(g) {
+      g.sky("#e9ebfa", "#f8f9fe");
+      g.stars(30, "#c5c9e8", 31);
+      g.line([[0.15, 0], [0.15, 2.3]], "#a3a8b8", 0.05);
+      for (let y = 0.3; y < 2.3; y += 0.4) g.line([[0.15, y], [-0.1, y + 0.2]], "#a3a8b8", 0.025);
+      for (const [x, h, s] of [[-0.6, 2.4, 1], [1.3, 1.6, 0.75], [2.7, 2.8, 1.1]]) {
+        g.poly([[x - 0.15 * s, 0.6 * s], [x - 0.36 * s, 0], [x - 0.15 * s, 0.08 * s]], "#8e95a8");
+        g.poly([[x + 0.15 * s, 0.6 * s], [x + 0.36 * s, 0], [x + 0.15 * s, 0.08 * s]], "#8e95a8");
+        g.rect(x - 0.15 * s, 0.08 * s, x + 0.15 * s, h, "#c5cad6");
+        g.poly([[x - 0.15 * s, h], [x + 0.15 * s, h], [x, h + 0.4 * s]], "#8e95a8");
+        g.circle(x, h - 0.35 * s, 0.08 * s, "#9fd3f0");
+      }
+    } },
+    { name: "castle towers", draw(g) {
+      g.sky("#f1ebfa", "#fbf9fe");
+      g.rect(BX0, 0, BX1, 0.9, "#cbc3d8");
+      for (let x = BX0; x < BX1; x += 0.3) g.rect(x, 0.9, x + 0.15, 1.02, "#cbc3d8");
+      for (const [x, w, h] of [[-1.0, 0.5, 2.0], [0.6, 0.6, 2.6], [2.3, 0.5, 1.9], [3.2, 0.35, 1.4]]) {
+        g.rect(x - w / 2, 0, x + w / 2, h, "#b7add0");
+        g.line([[x, h + w * 1.2], [x, h + w * 1.2 + 0.3]], "#8b7bb6", 0.02);
+        g.poly([[x, h + w * 1.2 + 0.3], [x + 0.2, h + w * 1.2 + 0.24], [x, h + w * 1.2 + 0.18]], "#8b7bb6");
+        g.poly([[x - w / 2 - 0.06, h], [x + w / 2 + 0.06, h], [x, h + w * 1.2]], "#8b7bb6");
+        g.rect(x - 0.05, h - 0.5, x + 0.05, h - 0.25, "#8f86a6");
+      }
+    } },
+    { name: "aurora", draw(g) {
+      g.sky("#dde5f3", "#f4f6fb");
+      g.stars(30, "#c5cde3", 37);
+      for (const [b, ph, c] of [[2.6, 0, "#9fe0c0"], [3.1, 1.7, "#c1b3ec"], [2.2, 3.1, "#a8dcd8"]]) {
+        const top = [], bot = [];
+        for (let x = BX0; x <= BX1 + 1e-9; x += 0.05) {
+          const y = b + 0.35 * Math.sin(1.3 * x + ph);
+          top.push([x, y + 0.45 + 0.1 * Math.sin(3 * x + ph)]);
+          bot.push([x, y]);
+        }
+        g.alpha(0.6);
+        g.poly([...bot, ...top.reverse()], c);
+        g.alpha(1);
+      }
+      g.wave(0.6, 0.18, 1.3, 0.2, "#8e9fc6");
+      g.wave(0.3, 0.1, 1.9, 1.4, "#7b8db8");
+    } },
+  ];
+  const BACKGROUNDS_BY_NAME = Object.fromEntries(BACKGROUNDS.map((b) => [b.name, b]));
+  const BACKGROUND_NAMES = BACKGROUNDS.map((b) => b.name);
+
+  /** Draws the named background over the sky (above the floor line); "" / null leaves it white. */
+  function drawBackground(ctx, name, X, Y, k) {
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, W, H);
+    const bg = name && BACKGROUNDS_BY_NAME[name];
+    if (!name) return;
+    if (!bg) throw new Error(`unknown background "${name}"`);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, Y(0));
+    ctx.clip();
+    bg.draw(bgPainter(ctx, X, Y, k));
+    ctx.globalAlpha = BG_FADE;
+    ctx.fillStyle = "white";
+    ctx.fillRect(0, 0, W, Y(0));
+    ctx.restore();
+  }
+
   /** Every shape in the scene for a given state, sorted back-to-front. */
   function sceneShapes(style, s) {
     const skel = skeleton(s.fig_x, s.foot_y, s.crouch, s.arm, s.lean, s.feet, s.arm2, s.len2 ?? ARM, s.len1 ?? ARM);
@@ -1426,14 +1762,13 @@
     return ctx;
   }
 
-  function drawFrame(ctx, style, s, floor = GROUND) {
+  function drawFrame(ctx, style, s, floor = GROUND, background = null) {
     // s.view (optional) = [left, right] x range to show, zoomed about the ground line (default XLIM)
     const [vx0, vx1] = s.view || XLIM;
     const k = W / (vx1 - vx0);
     const X = (x) => (x - vx0) * k;
     const Y = (y) => YLIM[1] * PX_PER_UNIT - y * k;
-    ctx.fillStyle = "white";
-    ctx.fillRect(0, 0, W, H);
+    drawBackground(ctx, background, X, Y, k);
     ctx.fillStyle = floor;
     ctx.fillRect(0, Y(0), W, H - Y(0));
     ctx.strokeStyle = INK;
@@ -1468,6 +1803,7 @@
    * Play one trial's animation on `canvas`. Resolves when it has finished.
    * obj: the square used in every scene (see makeObject / randomTrials).
    * opts.floor: the floor's CSS colour (the same in every scene).
+   * opts.background: the name of the background (BACKGROUNDS) drawn behind the stage; default none (white).
    * opts.vary: per-action variation factors (see buildTimeline); default is no variation.
    * opts.squash: which squash variation to show (SQUASH_VARIATIONS); default "typical".
    * opts.scenes (optional): play only these scenes, e.g. ["squash"], starting where the previous scene left off.
@@ -1490,7 +1826,7 @@
         prev = now;
         const t = (now - t0) / 1000;
         const [, s] = stateAt(timeline, Math.min(t, total));
-        drawFrame(ctx, style, s, opts.floor || GROUND);
+        drawFrame(ctx, style, s, opts.floor || GROUND, opts.background);
         frames++;
         if (t < total) requestAnimationFrame(tick);
         else resolve({ duration_s: t, frames, max_frame_gap_ms: Math.round(maxGap) });
@@ -1499,10 +1835,11 @@
     });
   }
 
-  /** A still of the alien on its own (no object), standing in the middle of the stage on the floor. */
-  function drawAlien(canvas, style, floor = GROUND) {
+  /** A still of the alien on its own (no object), standing in the middle of the stage on the floor, in front of
+   * the named background (optional; default none, i.e. white). */
+  function drawAlien(canvas, style, floor = GROUND, background = null) {
     const ctx = setupCanvas(canvas);
-    drawFrame(ctx, style, { fig_x: (XLIM[0] + XLIM[1]) / 2, foot_y: 0, crouch: 0, arm: 0.15, lean: 0 }, floor);
+    drawFrame(ctx, style, { fig_x: (XLIM[0] + XLIM[1]) / 2, foot_y: 0, crouch: 0, arm: 0.15, lean: 0 }, floor, background);
   }
 
   /** A still of the squash's end result: the end of the first peel segment (the alien steps up beside the
@@ -1510,7 +1847,7 @@
   function drawSquashResult(canvas, style, obj, opts = {}) {
     const ctx = setupCanvas(canvas);
     const seg = buildTimeline(obj, opts.vary, opts.squash).find(([, l]) => l === SCENE_LABELS.peel);
-    drawFrame(ctx, style, seg[2](1.0), opts.floor || GROUND);
+    drawFrame(ctx, style, seg[2](1.0), opts.floor || GROUND, opts.background);
   }
 
   // ===========================================================================
@@ -1550,7 +1887,7 @@
   }
 
   /**
-   * n trials of {style, obj, floor, vary, squash, level}. Aliens, colours, variation and squash variation each
+   * n trials of {style, obj, floor, background, vary, squash, level}. Aliens, colours, variation and squash variation each
    * have their own random stream. Colours: each trial draws two different colour families (COLOR_FAMILIES):
    * one for the object (a square; obj.color_family) and one for the robe (style.robe_family; style is a copy of the
    * alien style with its robe / robe_back recoloured). Hue, saturation and lightness are uniform within the
@@ -1572,6 +1909,8 @@
    * take the animation off the stage (it doesn't with the current stage; this is a safeguard for later changes),
    * squash.motion is lowered in 0.01 steps until it fits, all other factors
    * staying at the level.
+   * background: the name of the trial's background (BACKGROUNDS), dealt from a shuffled deck (own random stream),
+   * so every trial has a different one while there are any left (24); opts.backgrounds = false: none ("").
    * opts.extraAliens = k: also draws k aliens from RECALL_ALIENS (styles never used in the trials), in random
    * order and with a random robe colour, returned as the array's extraAliens property (the study shows them in its
    * free recall tests). Drawn last, so the trials don't change.
@@ -1582,6 +1921,21 @@
     const varyRng = mulberry32(seed ^ 0x3c6ef3);
     const squashRng = mulberry32(seed ^ 0x1b8735);
     const faceRng = mulberry32(seed ^ 0x2d9e1a);
+    const bgRng = mulberry32(seed ^ 0x6a09e6);
+    // backgrounds are dealt from a shuffled deck of BACKGROUNDS, so no background repeats until all of them have
+    // been used (then a new shuffled deck); opts.backgrounds = false gives every trial none (white)
+    let bgDeck = [];
+    const nextBackground = () => {
+      if (!bgDeck.length) {
+        bgDeck = BACKGROUND_NAMES.slice();
+        for (let j = bgDeck.length - 1; j > 0; j--) {
+          const k = Math.floor(bgRng() * (j + 1));
+          [bgDeck[j], bgDeck[k]] = [bgDeck[k], bgDeck[j]];
+        }
+      }
+      const b = bgDeck.pop();
+      return opts.backgrounds === false ? "" : b;
+    };
     const faceSize = () => {
       const f = () => Math.round((1 - FACE_VARY + 2 * FACE_VARY * faceRng()) * 1000) / 1000;
       return { face_w: f(), face_h: f() };
@@ -1683,7 +2037,7 @@
         if (onStage(style, obj, vary, fixed || variation)) break;
       }
       obj.color_family = family;
-      out.push({ style, obj, floor, vary, squash: fixed || variation, level: "" });
+      out.push({ style, obj, floor, background: nextBackground(), vary, squash: fixed || variation, level: "" });
     }
     // test sequences: each squash variation in turn, at every level (drawn after the n trials, so those don't change)
     for (const variation of SQUASH_VARIATIONS) for (const level of opts.levels || []) {
@@ -1701,7 +2055,7 @@
         vary.squash.motion = Math.max(1, Math.round((vary.squash.motion - 0.01) * 100) / 100);
       }
       obj.color_family = family;
-      out.push({ style, obj, floor, vary, squash: variation, level });
+      out.push({ style, obj, floor, background: nextBackground(), vary, squash: variation, level });
     }
     // free recall aliens: RECALL_ALIENS in random order (repeated, in a new robe colour family, if more are asked for)
     const recallDeck = RECALL_ALIENS.slice();
@@ -1720,7 +2074,7 @@
 
   global.AlienAnim = {
     ALIENS, RECALL_ALIENS, ALIENS_BY_NAME, TENTACLE_SHAPES, FACE_VARY, OBJECT_SHAPES, OBJECT_HSL, COLOR_FAMILIES, VARY, VARY_PARAMS, ACTIONS, SCENES, SCENE_LABELS,
-    SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS,
+    SQUASH_VARIATIONS, SQUASH_VARIATION_PROBS, VARY_LEVELS, BACKGROUND_NAMES,
     makeObject, randomTrials, play, drawAlien, drawSquashResult, buildTimeline, stateAt, totalDuration, sceneShapes, skeleton,
     setupCanvas, drawFrame, mulberry32, hslHex,
   };

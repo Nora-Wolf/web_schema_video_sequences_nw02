@@ -36,6 +36,12 @@ const CONFIG = {
   // color. Saved as block. 1 = all animations first, then one memory test on all of them.
   N_BLOCKS: 3,
 
+  // true = every sequence is shown in front of its own background scene (e.g. blue trees, spaceships, green moon
+  // system, purple mountains; 24 in all, none repeated while any are left), which is also shown behind the alien in
+  // the memory-test cue and clip, as a second cue to the sequence besides the alien. false = plain white. The free
+  // recall aliens are always shown on white (they never had a video). Saved as background.
+  BACKGROUNDS: true,
+
   // Study versions: the share of each variation of the "3. Squash" scene. Each participant is assigned one version
   // at random from their participant ID (the same ID always gets the same version; see "Setup" below), and gets
   // exactly these proportions of N_TRIALS (rounded), in a random order; e.g. 24 trials at 25% each = 6 of each.
@@ -175,7 +181,9 @@ const CONFIG = {
       <h2>More videos</h2>
       <p>That is the end of this memory test. Next, you will watch some more videos of the aliens.</p>
       <p>Please pay close attention to each video, since you will be tested on what you saw.</p>`,
-    CUE_HTML: "<p>Remember the video you watched with <b>this alien</b>.</p>",
+    // CUE_HTML is used when the sequences have backgrounds (BACKGROUNDS), CUE_HTML_PLAIN when they don't
+    CUE_HTML: "<p>Remember the video you watched with <b>this alien</b> in <b>this place</b>.</p>",
+    CUE_HTML_PLAIN: "<p>Remember the video you watched with <b>this alien</b>.</p>",
     // per test type: what to pay attention to (shown before the clip and with the question) and the question
     FOCUS_HTML: {
       action: "<p>This time, pay attention to <b>the alien's action</b>: how it reduces the height of the square.</p>",
@@ -253,6 +261,7 @@ const generated = AlienAnim.randomTrials(testEach ? 0 : CONFIG.N_TRIALS, seed, a
   squash: squashParam,
   levels: testEach ? ["min", "mid", "max"] : [],
   extraAliens: CONFIG.N_BLOCKS, // new aliens for the free recall tests, one per block (see CONFIG.FREE_RECALL)
+  backgrounds: CONFIG.BACKGROUNDS,
 });
 const recallAliens = generated.extraAliens;
 
@@ -303,7 +312,7 @@ const buildProbes = () => {
     trials.forEach((t, i) => {
       if (t.block !== b + 1) return;
       const type = t.memory_type;
-      const base = { trial_index: i, block: t.block, type, style: t.style, floor: t.floor, obj: t.obj, vary: t.vary, squash: t.squash };
+      const base = { trial_index: i, block: t.block, type, style: t.style, floor: t.floor, background: t.background, obj: t.obj, vary: t.vary, squash: t.squash };
       probes.push({ ...base, probe: "target" });
       const lure = { ...base, probe: "lure" };
       if (type === "action") {
@@ -546,9 +555,9 @@ class AlienAnimationPlugin {
   trial(display_element, trial) {
     if (trial.probe_index !== null) {
       // memory test clip: only the squash scene of the probe
-      const { style, obj, floor, vary, squash } = probes[trial.probe_index];
+      const { style, obj, floor, background, vary, squash } = probes[trial.probe_index];
       display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
-      AlienAnim.play(display_element.querySelector("#anim-canvas"), style, obj, { floor, vary, squash, scenes: ["squash"] })
+      AlienAnim.play(display_element.querySelector("#anim-canvas"), style, obj, { floor, background, vary, squash, scenes: ["squash"] })
         .then((r) => {
           const shown = playbackInfo(r, display_element.querySelector("#anim-canvas"));
           display_element.innerHTML = "";
@@ -556,10 +565,10 @@ class AlienAnimationPlugin {
         });
       return;
     }
-    const { style, obj, floor, vary, squash, level } = trials[trial.trial_index];
+    const { style, obj, floor, background, vary, squash, level } = trials[trial.trial_index];
     display_element.innerHTML = '<canvas id="anim-canvas"></canvas>';
     const canvas = display_element.querySelector("#anim-canvas");
-    AlienAnim.play(canvas, style, obj, { floor, vary, squash }).then((r) => {
+    AlienAnim.play(canvas, style, obj, { floor, background, vary, squash }).then((r) => {
       const shown = playbackInfo(r, canvas);
       display_element.innerHTML = "";
       this.jsPsych.finishTrial({
@@ -569,6 +578,7 @@ class AlienAnimationPlugin {
         tentacle: style.tentacle,
         face_width: style.face_w,
         face_length: style.face_h,
+        background,
         squash_variation: squash,
         variation_level: level,
         ...objectInfo(obj),
@@ -758,7 +768,7 @@ for (let b = 1; b <= nBlocks; b++) {
 
   trials.forEach((spec, i) => {
     if (spec.block !== b) return;
-    const info = { phase: "trial", block: b, trial_number: i + 1, memory_type: probes.length ? spec.memory_type : null, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, tentacle: spec.style.tentacle, face_width: spec.style.face_w, face_length: spec.style.face_h, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...varyInfo(spec.vary) };
+    const info = { phase: "trial", block: b, trial_number: i + 1, memory_type: probes.length ? spec.memory_type : null, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, tentacle: spec.style.tentacle, face_width: spec.style.face_w, face_length: spec.style.face_h, background: spec.background, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...varyInfo(spec.vary) };
     timeline.push({
       conditional_function: () => !videosSkipped[b - 1],
       timeline: [
@@ -838,7 +848,7 @@ for (let b = 1; b <= nBlocks; b++) {
       memory_type: p.type,             // action / color
       probe_type: p.probe,             // target / lure
       alien: t.style.name, robe_color: t.style.robe, robe_color_family: t.style.robe_family,
-      tentacle: t.style.tentacle, face_width: t.style.face_w, face_length: t.style.face_h,
+      tentacle: t.style.tentacle, face_width: t.style.face_w, face_length: t.style.face_h, background: t.background,
       // what the sequence showed ...
       squash_variation: t.squash, object_color: t.obj.color, object_color_family: t.obj.color_family,
       squash_amount: round3(t.vary.squash.amount), squash_motion: round3(t.vary.squash.motion),
@@ -850,10 +860,10 @@ for (let b = 1; b <= nBlocks; b++) {
     const probeTrials = [];
     probeTrials.push({
       type: jsPsychHtmlButtonResponse,
-      stimulus: `<p>Memory test ${k + 1} of ${blockProbes.length}</p>${CONFIG.MEMORY_TEST.CUE_HTML}<div class="alien-still"><canvas id="alien-cue"></canvas></div>${CONFIG.MEMORY_TEST.FOCUS_HTML[p.type]}`,
+      stimulus: `<p>Memory test ${k + 1} of ${blockProbes.length}</p>${CONFIG.BACKGROUNDS ? CONFIG.MEMORY_TEST.CUE_HTML : CONFIG.MEMORY_TEST.CUE_HTML_PLAIN}<div class="${CONFIG.BACKGROUNDS ? "cue-scene" : "alien-still"}"><canvas id="alien-cue"></canvas></div>${CONFIG.MEMORY_TEST.FOCUS_HTML[p.type]}`,
       choices: canSkip ? ["Play the clip", SKIP_MEMORY_LABEL] : ["Play the clip"],
       data: { ...info, phase: "memory_cue" },
-      on_load: () => AlienAnim.drawAlien(document.getElementById("alien-cue"), p.style, p.floor),
+      on_load: () => AlienAnim.drawAlien(document.getElementById("alien-cue"), p.style, p.floor, p.background),
       on_finish: (d) => {
         if (d.response === 1) memorySkipped[b - 1] = d.skipped_memory_test = true;
       },
