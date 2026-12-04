@@ -61,7 +61,7 @@ const CONFIG = {
   // DataPipe (https://pipe.jspsych.org) sends each participant's CSV to your OSF project.
   // Paste your experiment ID here. Leave it empty to download the CSV in the browser instead (for testing).
   DATAPIPE_EXPERIMENT_ID: "eYEAkMxKoK37",
-  // Put at the start of every data file name, e.g. RANGNW02_125738_A_20261203-190415_block1.csv
+  // Put at the start of every data file name, e.g. RANGNW02_subj_125738_version_A_date_20261203-190415_block1.csv
   STUDY_NAME: "RANGNW02",
 
   // Where to send participants when they finish. Any %SURVEY_CODE% in it is replaced with the participant's
@@ -711,12 +711,12 @@ const SKIP_MEMORY_LABEL = "Skip the rest of this memory test (test only)";
 // ---- saving to DataPipe (see CONFIG.DATAPIPE_EXPERIMENT_ID) ----
 // The data so far is uploaded after each block's memory test, without making the participant wait, so the data of
 // people who stop part-way is kept; the full data is uploaded at the end. Files are named
-// <STUDY_NAME>_<survey code>_<version A/B>_<start date-time, UTC, YYYYMMDD-HHMMSS>_<part>.csv, e.g.
-// RANGNW02_125738_A_20261203-190415_block1.csv, then _block2, _block3, _complete (_block1-try2 etc. if an upload
+// <STUDY_NAME>_subj_<survey code>_version_<A/B>_date_<start date-time, UTC, YYYYMMDD-HHMMSS>_<part>.csv, e.g.
+// RANGNW02_subj_125738_version_A_date_20261203-190415_block1.csv, then _block2, _block3, _complete (_block1-try2 etc. if an upload
 // had to be retried). Each file holds everything up to that point, so for each participant use the "_complete"
 // file, or else the highest "_block<b>" one (the participant stopped during the next block). Local test runs
 // download one CSV at the end, named <fileStem>_local.csv.
-const fileStem = [CONFIG.STUDY_NAME, participantId, version,
+const fileStem = [CONFIG.STUDY_NAME, "subj", participantId, "version", version, "date",
   studyStart.toISOString().slice(0, 19).replace(/[-:]/g, "").replace("T", "-")].join("_");
 const uploadCsv = (name, attempt = 1) =>
   fetch("https://pipe.jspsych.org/api/data/", {
