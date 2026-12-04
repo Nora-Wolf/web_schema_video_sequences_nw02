@@ -1577,15 +1577,20 @@
       }
       g.wave(0.15, 0.04, 2, 0, "#efdcae");
     } },
-    { name: "pine forest", draw(g) {
-      g.sky("#e4f3e8", "#f7fcf8");
-      const r = mulberry32(13);
-      const pine = (x, h, w, c) => {
-        g.rect(x - 0.04, 0, x + 0.04, h * 0.3, "#7a5c45");
-        for (let j = 0; j < 3; j++) { const y = h * (0.2 + 0.25 * j); g.poly([[x - w * (1 - 0.25 * j), y], [x + w * (1 - 0.25 * j), y], [x, y + h * 0.4]], c); }
-      };
-      for (let x = -1.5; x < 3.6; x += 0.45) pine(x, 1.2 + 0.6 * r(), 0.3, "#9ccaa8");
-      for (let x = -1.3; x < 3.6; x += 0.9) pine(x + 0.2 * r(), 2.0 + 0.8 * r(), 0.45, "#4e8c62");
+    { name: "spiral trees", draw(g) {
+      g.sky("#e2f2f0", "#f6fbfa");
+      g.wave(0.3, 0.07, 1.5, 0.8, "#cfe6e2");
+      for (const [x, h, r, lean, dir] of [[-1.1, 1.6, 0.42, 0.25, 1], [-0.1, 2.3, 0.5, -0.3, -1], [0.9, 1.3, 0.34, 0.2, 1],
+        [1.95, 2.0, 0.48, 0.3, -1], [3.0, 1.5, 0.42, -0.25, 1]]) {
+        // a thin trunk that wiggles up, then a canopy rolled up like a snail shell
+        g.line(linspace(0, 1, 16).map((t) => [x + lean * t + 0.08 * Math.sin(3 * PI * t), h * t]), "#8d6e55", 0.07);
+        const top = [x + lean, h + r * 0.9];
+        g.circle(top[0], top[1], r, "#9fd2cc");
+        g.line(linspace(0, 1, 60).map((t) => {
+          const a = dir * (-PI / 2 + 5 * PI * t);
+          return [top[0] + r * (1 - t) * 0.92 * Math.cos(a), top[1] + r * (1 - t) * 0.92 * Math.sin(a)];
+        }), "#3c8f8a", 0.09);
+      }
     } },
     { name: "rock arches", draw(g) {
       g.sky("#fde6d8", "#fff6f0");
@@ -1626,20 +1631,20 @@
         }
       }
     } },
-    { name: "windmills", draw(g) {
-      g.sky("#e6f1fb", "#f7fbfe");
-      g.wave(0.9, 0.3, 1.0, 0.3, "#cfe0b2");
-      for (const [x, h, a0] of [[-0.6, 2.0, 0.3], [2.2, 2.4, 0.9]]) {
-        g.poly([[x - 0.2, 0], [x + 0.2, 0], [x + 0.11, h], [x - 0.11, h]], "#e9dfcc");
-        g.poly([[x - 0.14, h], [x + 0.14, h], [x, h + 0.2]], "#b07d62");
-        for (let j = 0; j < 4; j++) {
-          const a = a0 + (j * PI) / 2, hub = [x, h + 0.05];
-          g.line([hub, [x + 0.65 * Math.cos(a), h + 0.05 + 0.65 * Math.sin(a)]], "#8c7b6b", 0.035);
-          g.line([[x + 0.2 * Math.cos(a), h + 0.05 + 0.2 * Math.sin(a)], [x + 0.62 * Math.cos(a), h + 0.05 + 0.62 * Math.sin(a)]], "#d9cbb5", 0.11);
+    { name: "tentacle plants", draw(g) {
+      g.sky("#f6f1e4", "#fcfaf4");
+      g.wave(0.25, 0.06, 1.7, 1, "#ece2c8");
+      for (const [x, h, w, dir] of [[-1.1, 1.8, 0.2, 1], [-0.2, 1.2, 0.15, -1], [0.9, 2.4, 0.22, 1], [2.0, 1.5, 0.17, -1], [3.0, 2.0, 0.2, 1]]) {
+        // a wavy stem that tapers and curls over at the top
+        const pts = linspace(0, 1, 20).map((t) => [x + dir * 0.18 * Math.sin(2 * PI * t), h * t]);
+        const [px, py] = pts[pts.length - 1], r0 = 0.28 * h / 2;
+        for (const t of linspace(0, 1, 18).slice(1)) {
+          const a = PI * 1.7 * t, r = r0 * (1 - 0.65 * t);
+          pts.push([px + dir * (r0 - r * Math.cos(a)), py + r * Math.sin(a)]);
         }
-        g.circle(x, h + 0.05, 0.05, "#8c7b6b");
+        for (let i = 1; i < pts.length; i++) g.line([pts[i - 1], pts[i]], "#a0814c", lerp(w, 0.03, i / pts.length));
+        for (let i = 3; i < 18; i += 3) g.circle(pts[i][0] - dir * w * 0.25 * (1 - i / pts.length), pts[i][1], w * 0.15 * (1 - i / pts.length), "#f0dcb8");
       }
-      g.wave(0.4, 0.15, 1.5, 1.5, "#b9d595");
     } },
     { name: "giant flowers", draw(g) {
       g.sky("#f1faea", "#fbfdf8");
@@ -1668,18 +1673,17 @@
         g.poly([[x - w * 0.3, h * 0.7], [x - w * 0.12, h * 0.77], [x, h * 0.68], [x + w * 0.12, h * 0.76], [x + w * 0.3, h * 0.7], [x, h]], "#ffffff");
       }
     } },
-    { name: "rockets", draw(g) {
-      g.sky("#e9ebfa", "#f8f9fe");
-      g.stars(30, "#c5c9e8", 31);
-      g.line([[0.15, 0], [0.15, 2.3]], "#a3a8b8", 0.05);
-      for (let y = 0.3; y < 2.3; y += 0.4) g.line([[0.15, y], [-0.1, y + 0.2]], "#a3a8b8", 0.025);
-      for (const [x, h, s] of [[-0.6, 2.4, 1], [1.3, 1.6, 0.75], [2.7, 2.8, 1.1]]) {
-        g.poly([[x - 0.15 * s, 0.6 * s], [x - 0.36 * s, 0], [x - 0.15 * s, 0.08 * s]], "#8e95a8");
-        g.poly([[x + 0.15 * s, 0.6 * s], [x + 0.36 * s, 0], [x + 0.15 * s, 0.08 * s]], "#8e95a8");
-        g.rect(x - 0.15 * s, 0.08 * s, x + 0.15 * s, h, "#c5cad6");
-        g.poly([[x - 0.15 * s, h], [x + 0.15 * s, h], [x, h + 0.4 * s]], "#8e95a8");
-        g.circle(x, h - 0.35 * s, 0.08 * s, "#9fd3f0");
-      }
+    { name: "jellyfish", draw(g) {
+      g.sky("#e7e6f8", "#f8f8fd");
+      g.wave(0.3, 0.06, 1.8, 0.5, "#dcd8f0");
+      [[-0.8, 3.3, 1], [1.05, 3.7, 0.7], [2.6, 2.85, 1.1], [0.3, 2.35, 0.55]].forEach(([x, y, s], n) => {
+        for (const d of [-0.28, -0.1, 0.1, 0.28]) {
+          g.line(linspace(0, 1, 14).map((t) => [x + d * s + 0.07 * s * Math.sin(2.5 * PI * t + d * 9 + n), y - 1.0 * s * t]), "#e6a8dc", 0.03);
+        }
+        g.poly(linspace(0, PI, 24).map((a) => [x + 0.42 * s * Math.cos(a), y + 0.45 * s * Math.sin(a)]), "#d77fc8");
+        g.poly(linspace(0, PI, 24).map((a) => [x + 0.22 * s * Math.cos(a), y + 0.25 * s * Math.sin(a)]), "#ecb3e3");
+        for (const d of [-0.32, -0.16, 0, 0.16, 0.32]) g.circle(x + d * s, y, 0.08 * s, "#d77fc8");
+      });
     } },
     { name: "castle towers", draw(g) {
       g.sky("#f1ebfa", "#fbf9fe");
