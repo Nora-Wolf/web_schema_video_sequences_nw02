@@ -121,6 +121,7 @@ spaceships, green moon system, purple mountains, none repeated while any are lef
 the stage, above the floor line (the floor stays white), in the video, behind the alien in the memory-test cue (shown
 as the whole stage, so the scene is visible) and in the clip, so the alien and the place together cue the sequence.
 Target and lure share the sequence's background. The free recall aliens stay on white. Saved as `background`.
+All 24 scenes are pictured in [backgrounds.png](backgrounds.png).
 
 ### How many sequences, targets and lures: version A vs version B
 Every participant sees 24 sequences. Each sequence is tested on one type (action or color) and gives 2 probes: 1
