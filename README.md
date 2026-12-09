@@ -66,6 +66,10 @@ random ones: for each squash variation in turn, every variation (object size, mo
 etc.) at its smallest, then at the midpoint, then at its largest (data column `variation_level`: min / mid /
 max); `?test_each=0` turns it off. Keep the CONFIG switch
 `false` when collecting data.
+With the test setting, the run starts on a page listing the 12 animations: pick one to **jump straight to it**
+(consent, full screen, instructions and everything before that animation are skipped; the study goes on as normal
+from there), or start from the beginning. `?video=7` jumps straight to animation 7 without the list. Data column
+`jumped_to_video` (empty when started from the beginning).
 Opened from this computer (file:// or localhost), the study runs as a **local test run**: the consent step
 doesn't wait for the Qualtrics form (its redirect goes to the live site, which can't reach a local copy), the data
 downloads as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA. So the test setting

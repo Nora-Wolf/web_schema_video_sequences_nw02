@@ -14,7 +14,10 @@
  *                      inconsistent) instead of drawing it with the version's proportions; for testing
  *   ?test_each=1       test mode: each squash variation in turn with the smallest variations, then the midpoint,
  *                      then the largest (see CONFIG.TEST_SHOW_EACH_VARIATION);
- *                      ?test_each=0 turns it off even when the CONFIG switch is on
+ *                      ?test_each=0 turns it off even when the CONFIG switch is on. The run starts on a page
+ *                      listing the 12 animations: pick one to jump straight to it (consent, instructions and
+ *                      everything before it are skipped), or start from the beginning
+ *   ?video=7           test mode only: jump straight to animation 7, without the list page
  *   ?allow_mobile=1    let a phone or tablet through (for testing; see CONFIG.COMPUTERS_ONLY)
  *   ?local=1           local test run (automatic when index.html is opened from this computer, i.e. file://
  *                      or localhost): the consent step doesn't wait for the Qualtrics form, the data downloads
@@ -594,6 +597,40 @@ class AlienAnimationPlugin {
 // =============================================================================
 const timeline = [];
 
+// ---- test mode (?test_each=1): jump to one animation ----
+// A list of the animations comes first; picking one skips consent, full screen, instructions and everything before
+// that animation (earlier animations, and earlier blocks' free recall and memory tests), then the study goes on from
+// there as normal. ?video=N jumps straight to animation N without the list. Saved as jumped_to_video.
+// Each timeline item has a position: animation i (0-based) is at i, an item just before or after a block's
+// animations at half a step before its first / after its last, the pages before the study at -0.5. An item is
+// skipped when its position is before the animation jumped to.
+const canJump = testEach;
+let jumpTo = null; // 0-based index into trials
+const videoParam = Number(params.get("video"));
+if (canJump && Number.isInteger(videoParam) && videoParam >= 1 && videoParam <= nTrials) jumpTo = videoParam - 1;
+const pushAt = (pos, node) =>
+  timeline.push(canJump ? { timeline: [node], conditional_function: () => jumpTo === null || pos >= jumpTo } : node);
+const LEVEL_NAMES = { min: "smallest", mid: "midpoint", max: "largest" };
+if (canJump && jumpTo === null) {
+  timeline.push({
+    type: jsPsychHtmlButtonResponse,
+    stimulus: `<div class="study-text"><p><b>Test mode:</b> jump to an animation, or start from the beginning.
+      Everything before the animation you pick is skipped; the study goes on as normal from there.</p></div>`,
+    choices: ["Start from the beginning", ...trials.map((t, i) =>
+      `${i + 1}: ${t.squash}, ${LEVEL_NAMES[t.level] || t.level}${nBlocks > 1 ? ` (block ${t.block})` : ""}`)],
+    button_html: '<button class="jspsych-btn" style="min-width:340px">%choice%</button>',
+    data: { phase: "jump_menu" },
+    on_finish: (d) => { if (d.response > 0) jumpTo = d.response - 1; },
+  });
+}
+if (canJump) {
+  timeline.push({
+    type: jsPsychCallFunction,
+    func: () => { jsPsych.data.addProperties({ jumped_to_video: jumpTo === null ? null : jumpTo + 1 }); },
+    data: { phase: "jump" },
+  });
+}
+
 // ---- consent (Qualtrics form in a new tab; see CONFIG.QUALTRICS_CONSENT_URL) ----
 // consent_done.html (the form's redirect target, same site) stores a flag in localStorage under
 // consentKey. This page polls for it and unlocks "I agree". Fallback: the code shown on that page,
@@ -610,7 +647,7 @@ const consentCode = async () => {
 let consentOpenedAt = null;
 let consentSignal = null; // "page" (flag from consent_done.html), "code" (typed in) or "local" (local test run)
 
-timeline.push({
+pushAt(-0.5, {
   type: jsPsychHtmlButtonResponse,
   stimulus: `<div class="study-text">${CONFIG.CONSENT_HTML}
     <ol>
@@ -676,7 +713,7 @@ timeline.push({
 
 // ---- full screen (CONFIG.FULLSCREEN): can't go on until the browser is in full screen ----
 if (CONFIG.FULLSCREEN) {
-  timeline.push({
+  pushAt(-0.5, {
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text">${CONFIG.FULLSCREEN_HTML}</div>
       <button class="jspsych-btn" id="fs-enter">${fsSupported ? "Switch to full screen" : "Continue"}</button>
@@ -697,7 +734,7 @@ if (CONFIG.FULLSCREEN) {
 }
 
 CONFIG.INSTRUCTIONS_HTML.forEach((html, k, pages) => {
-  timeline.push({
+  pushAt(-0.5, {
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text">${html}</div>`,
     choices: [k === pages.length - 1 ? "Start" : "Next"],
@@ -756,9 +793,13 @@ const pushBlockSave = (b) => {
 // ---- the study: for each block (CONFIG.N_BLOCKS), its animations, then the memory test on them ----
 for (let b = 1; b <= nBlocks; b++) {
   if (b > 1) pushBlockSave(b - 1); // the previous block has just ended
+  // positions of the items before / after this block's animations (see "jump to one animation" above)
+  const blockIdx = trials.map((t, i) => i).filter((i) => trials[i].block === b);
+  const beforeBlock = blockIdx[0] - 0.5;
+  const afterBlock = blockIdx[blockIdx.length - 1] + 0.5;
   // before every block but the first: CONFIG.MEMORY_TEST.NEXT_BLOCK_HTML (only when there are memory tests)
   if (b > 1 && (probes.length || CONFIG.FREE_RECALL.ENABLED)) {
-    timeline.push({
+    pushAt(beforeBlock, {
       type: jsPsychHtmlButtonResponse,
       stimulus: `<div class="study-text">${CONFIG.MEMORY_TEST.NEXT_BLOCK_HTML}</div>`,
       choices: ["Continue"],
@@ -769,7 +810,7 @@ for (let b = 1; b <= nBlocks; b++) {
   trials.forEach((spec, i) => {
     if (spec.block !== b) return;
     const info = { phase: "trial", block: b, trial_number: i + 1, memory_type: probes.length ? spec.memory_type : null, alien: spec.style.name, robe_color: spec.style.robe, robe_color_family: spec.style.robe_family, tentacle: spec.style.tentacle, face_width: spec.style.face_w, face_length: spec.style.face_h, background: spec.background, squash_variation: spec.squash, variation_level: spec.level, ...objectInfo(spec.obj), ...varyInfo(spec.vary) };
-    timeline.push({
+    pushAt(i, {
       conditional_function: () => !videosSkipped[b - 1],
       timeline: [
         {
@@ -791,7 +832,7 @@ for (let b = 1; b <= nBlocks; b++) {
     const alien = recallAliens[b - 1];
     const alienHtml = (id) => `<div class="recall-alien"><canvas id="${id}"></canvas></div>`;
     const recallInfo = { block: b, recall_alien: alien.name, recall_robe_color: alien.robe, recall_robe_color_family: alien.robe_family };
-    timeline.push({
+    pushAt(afterBlock, {
       type: jsPsychHtmlButtonResponse,
       stimulus: `<div class="study-text">${CONFIG.FREE_RECALL.INSTRUCTIONS_HTML}</div>${alienHtml("recall-alien-intro")}`,
       choices: canSkip ? ["Start", "Skip the free recall (test only)"] : ["Start"],
@@ -808,7 +849,7 @@ for (let b = 1; b <= nBlocks; b++) {
     const checkLength = (ta) => {
       ta.setCustomValidity(ta.value.trim().length >= CONFIG.FREE_RECALL.MIN_CHARS ? "" : CONFIG.FREE_RECALL.TOO_SHORT_MESSAGE);
     };
-    timeline.push({ conditional_function: () => !recallSkipped[b - 1], timeline: [{
+    pushAt(afterBlock, { conditional_function: () => !recallSkipped[b - 1], timeline: [{
       type: jsPsychSurveyHtmlForm,
       preamble: `<div class="study-text">${CONFIG.FREE_RECALL.PROMPT_HTML}</div>${alienHtml("recall-alien")}`,
       html: `<div class="recall-steps">${boxes}</div>`,
@@ -830,7 +871,7 @@ for (let b = 1; b <= nBlocks; b++) {
   // ---- memory test on this block's sequences (CONFIG.MEMORY_TEST) ----
   const blockProbes = probes.map((p, j) => ({ p, j })).filter(({ p }) => p.block === b);
   if (!blockProbes.length) continue;
-  timeline.push({
+  pushAt(afterBlock, {
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text">${b === 1 ? CONFIG.MEMORY_TEST.INSTRUCTIONS_HTML : CONFIG.MEMORY_TEST.AGAIN_HTML}</div>`,
     choices: canSkip ? ["Start the memory test", SKIP_MEMORY_LABEL] : ["Start the memory test"],
@@ -884,7 +925,7 @@ for (let b = 1; b <= nBlocks; b++) {
       },
     });
     const notSkipped = () => !memorySkipped[b - 1];
-    timeline.push({
+    pushAt(afterBlock, {
       conditional_function: notSkipped,
       timeline: [probeTrials[0], { timeline: probeTrials.slice(1), conditional_function: notSkipped }],
     });
