@@ -70,6 +70,8 @@ With the test setting, the run starts on a page listing the 12 animations: pick 
 (consent, full screen, instructions and everything before that animation are skipped; the study goes on as normal
 from there), or start from the beginning. `?video=7` jumps straight to animation 7 without the list. Data column
 `jumped_to_video` (empty when started from the beginning).
+After each animation, a page offers **Continue** or **Back to the list**; going back starts again from the list
+(data columns `back_to_list` and `jump_pass`, the number of the pass through the list; every pass's data is kept).
 Opened from this computer (file:// or localhost), the study runs as a **local test run**: the consent step
 doesn't wait for the Qualtrics form (its redirect goes to the live site, which can't reach a local copy), the data
 downloads as a CSV at the end instead of going to DataPipe, and there's no redirect to SONA. So the test setting

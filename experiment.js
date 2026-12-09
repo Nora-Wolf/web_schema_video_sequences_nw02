@@ -604,15 +604,19 @@ const timeline = [];
 // Each timeline item has a position: animation i (0-based) is at i, an item just before or after a block's
 // animations at half a step before its first / after its last, the pages before the study at -0.5. An item is
 // skipped when its position is before the animation jumped to.
+// After each animation a page offers "Back to the list": the rest of that pass is skipped and the whole study
+// starts again from the list (see the loop at the bottom of this file). The data of every pass is kept.
 const canJump = testEach;
 let jumpTo = null; // 0-based index into trials
 const videoParam = Number(params.get("video"));
 if (canJump && Number.isInteger(videoParam) && videoParam >= 1 && videoParam <= nTrials) jumpTo = videoParam - 1;
+let backToList = false; // set by "Back to the list"; ends the current pass
+let jumpPass = 1;       // which pass through the list this is (saved as jump_pass)
 const pushAt = (pos, node) =>
   timeline.push(canJump ? { timeline: [node], conditional_function: () => jumpTo === null || pos >= jumpTo } : node);
 const LEVEL_NAMES = { min: "smallest", mid: "midpoint", max: "largest" };
-if (canJump && jumpTo === null) {
-  timeline.push({
+if (canJump) {
+  timeline.push({ conditional_function: () => !(jumpPass === 1 && jumpTo !== null), timeline: [{
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text"><p><b>Test mode:</b> jump to an animation, or start from the beginning.
       Everything before the animation you pick is skipped; the study goes on as normal from there.</p></div>`,
@@ -621,12 +625,12 @@ if (canJump && jumpTo === null) {
     button_html: '<button class="jspsych-btn" style="min-width:340px">%choice%</button>',
     data: { phase: "jump_menu" },
     on_finish: (d) => { if (d.response > 0) jumpTo = d.response - 1; },
-  });
+  }] });
 }
 if (canJump) {
   timeline.push({
     type: jsPsychCallFunction,
-    func: () => { jsPsych.data.addProperties({ jumped_to_video: jumpTo === null ? null : jumpTo + 1 }); },
+    func: () => { jsPsych.data.addProperties({ jumped_to_video: jumpTo === null ? null : jumpTo + 1, jump_pass: jumpPass }); },
     data: { phase: "jump" },
   });
 }
@@ -823,6 +827,14 @@ for (let b = 1; b <= nBlocks; b++) {
           },
         },
         { timeline: [{ type: AlienAnimationPlugin, trial_index: i, data: info }], conditional_function: () => !videosSkipped[b - 1] },
+        // test mode: go on, or back to the list of animations
+        ...(canJump ? [{ timeline: [{
+          type: jsPsychHtmlButtonResponse,
+          stimulus: `<p>End of animation ${i + 1} of ${nTrials}</p>`,
+          choices: ["Continue", "Back to the list (test only)"],
+          data: { ...info, phase: "after_video" },
+          on_finish: (d) => { if (d.response === 1) backToList = d.back_to_list = true; },
+        }], conditional_function: () => !videosSkipped[b - 1] }] : []),
       ],
     });
   });
@@ -1083,6 +1095,20 @@ if (CONFIG.COMPUTERS_ONLY && isPhoneOrTablet && params.get("allow_mobile") !== "
     type: jsPsychHtmlButtonResponse,
     stimulus: `<div class="study-text">${CONFIG.COMPUTERS_ONLY_HTML}</div>`,
     choices: [],
+  }]);
+} else if (canJump) {
+  // test mode: every top-level item is skipped once "Back to the list" was pressed, and the whole timeline then
+  // runs again from the list, with the skip buttons reset
+  jsPsych.run([{
+    timeline: timeline.map((node) => ({ timeline: [node], conditional_function: () => !backToList })),
+    loop_function: () => {
+      if (!backToList) return false;
+      backToList = false;
+      jumpTo = null;
+      jumpPass++;
+      [videosSkipped, memorySkipped, recallSkipped].forEach((a) => a.fill(false));
+      return true;
+    },
   }]);
 } else {
   jsPsych.run(timeline);
