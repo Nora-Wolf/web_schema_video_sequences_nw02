@@ -1,0 +1,161 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Alien Variations</title>
+<style>
+  :root { --ink: #1d1d1f; --muted: #5f6368; --line: #e3e3e6; --card: #f7f7f8; --bg: #ffffff; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 1180px; margin: 0 auto; padding: 32px 16px 64px; }
+  h1 { font-size: 28px; margin: 0 0 6px; }
+  h2 { font-size: 20px; margin: 40px 0 4px; padding-top: 16px; border-top: 1px solid var(--line); }
+  p.lead, p.note { color: var(--muted); margin: 0 0 14px; max-width: 820px; }
+  table { border-collapse: collapse; width: 100%; max-width: 980px; margin: 12px 0; font-size: 14px; }
+  th, td { text-align: left; padding: 7px 10px; border-bottom: 1px solid var(--line); vertical-align: top; }
+  th { font-weight: 600; background: var(--card); }
+  .grid { display: flex; flex-wrap: wrap; gap: 12px; }
+  .tile { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 6px 6px 8px; width: 138px; text-align: center; }
+  .tile.wide { width: 168px; }
+  .crop { position: relative; width: 120px; height: 236px; overflow: hidden; margin: 0 auto; }
+  .crop canvas { position: absolute; width: 360px; height: 337.5px; left: -120px; top: -78px; }
+  .label { font-size: 13px; font-weight: 600; margin-top: 4px; word-break: break-word; }
+  .sub { font-size: 12px; color: var(--muted); line-height: 1.35; }
+  .sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; border: 1px solid rgba(0,0,0,.35); vertical-align: -1px; margin-right: 3px; }
+  .row-label { font-weight: 600; margin: 14px 0 6px; }
+  .fixed { columns: 2 260px; color: var(--muted); padding-left: 18px; margin: 6px 0; }
+  code { font-size: 13px; background: var(--card); padding: 1px 4px; border-radius: 4px; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Alien variations</h1>
+  <p class="lead">Everything that makes one alien look different from another in the study. Drawn live with the
+  study's own code (<code>web_schema_video_sequences_nw02/animation.js</code>), so this page stays accurate if the
+  aliens change.</p>
+
+  <table id="summary">
+    <thead><tr><th>Feature</th><th>Options</th><th>Set by</th></tr></thead>
+    <tbody></tbody>
+  </table>
+
+  <p class="row-label">Same on every alien</p>
+  <ul class="fixed">
+    <li>Yellow skin (head, hands, feet)</li>
+    <li>Four black eyes and the smile</li>
+    <li>Body proportions and size (only the head's width and length change)</li>
+    <li>Black outlines</li>
+  </ul>
+
+  <h2>1. Tentacle shape</h2>
+  <p class="note">Shown on otherwise identical aliens. Each alien style has one fixed tentacle.</p>
+  <div class="grid" id="tentacles"></div>
+
+  <h2>2. Collar</h2>
+  <p class="note">Round or pointed, in the trim colour.</p>
+  <div class="grid" id="collars"></div>
+
+  <h2>3. Robe shape</h2>
+  <p class="note">How far the hem spreads (flare) and how far down it falls (length). The four named shapes
+  are used by the extra styles; some of the 8 original styles have their own shape.</p>
+  <div class="grid" id="shapes"></div>
+
+  <h2>4. Trim colour</h2>
+  <p class="note">Collar, cuffs and the band at the hem. One trim colour per original style, and each extra
+  style keeps its original's trim, so 3 styles share each trim colour (with different robe shapes and tentacles).
+  Shown here on a neutral robe so the trim stands out; real robes are always coloured (see 5).</p>
+  <div class="grid" id="trims"></div>
+
+  <h2>5. Robe colour</h2>
+  <p class="note">Random for every sequence: a family (always different from that sequence's object colour)
+  and any shade within its range. No exact shade is used twice for one participant. Below: the darkest, middle
+  and lightest shade of each family. The back of the robe and far sleeve are the same shade, darker.</p>
+  <div id="robes"></div>
+
+  <h2>6. Face size</h2>
+  <p class="note">Random for every sequence: the head's width and length are each scaled independently by
+  0.9&ndash;1.1. Below: the corners and middle of that range.</p>
+  <div class="grid" id="faces"></div>
+
+  <h2>All 24 alien styles</h2>
+  <p class="note">Each sequence gets a different style (24 sequences, 24 styles). Robe colour and face size here
+  are one random draw, as one participant might see them; the style itself (collar, robe shape, tentacle, trim)
+  is fixed. Free recall aliens reuse a style with a robe colour family that style didn't have in the videos.</p>
+  <div class="grid" id="styles"></div>
+</main>
+
+<script src="web_schema_video_sequences_nw02/animation.js"></script>
+<script>
+  const A = AlienAnim;
+  const NEUTRAL = { robe: "#e9e4d8", robe_back: "#cfc9bb" };
+  const base = { ...A.ALIENS_BY_NAME.classic, ...NEUTRAL, face_w: 1, face_h: 1 };
+  const ROBE_SHAPES = { short: [0.3, 0.62], standard: [0.33, 0.72], wide: [0.4, 0.72], long: [0.3, 0.82] };
+  const shapeName = (s) => (Object.entries(ROBE_SHAPES).find(([, [f, l]]) => f === s.flare && l === s.length) || [`custom (${s.name})`])[0];
+  const mid = (r) => (r[0] + r[1]) / 2;
+  const robeOf = (fam, t) => {
+    const { h, s, l } = A.OBJECT_HSL[fam];
+    const hh = (mid(h) + 360) % 360, ss = mid(s), ll = l[0] + (l[1] - l[0]) * t;
+    return { robe: A.hslHex(hh, ss, ll), robe_back: A.hslHex(hh, ss, ll * 0.82), robe_family: fam };
+  };
+
+  function tile(parent, style, label, sub = "", wide = false) {
+    const d = document.createElement("div");
+    d.className = "tile" + (wide ? " wide" : "");
+    d.innerHTML = `<div class="crop"><canvas></canvas></div><div class="label">${label}</div><div class="sub">${sub}</div>`;
+    parent.appendChild(d);
+    A.drawAlien(d.querySelector("canvas"), style);
+  }
+  const sw = (c) => `<span class="sw" style="background:${c}"></span>`;
+  const $ = (id) => document.getElementById(id);
+
+  // summary table
+  const trims = [...new Set(A.ALIENS.map((a) => a.trim))];
+  const shapes = [...new Map(A.ALIENS.map((a) => [`${a.flare}|${a.length}`, a])).values()];
+  const rows = [
+    ["Tentacle shape", `${A.TENTACLE_SHAPES.length}: ${A.TENTACLE_SHAPES.join(", ")}`, "Alien style (fixed)"],
+    ["Collar", "2: round, pointed", "Alien style (fixed)"],
+    ["Robe shape", `${shapes.length} flare &times; length combinations`, "Alien style (fixed)"],
+    ["Trim colour", `${trims.length}: ${trims.map(sw).join("")}`, "Alien style (fixed)"],
+    ["Robe colour", `${A.COLOR_FAMILIES.length} families (${A.COLOR_FAMILIES.join(", ")}), any shade within each`, "Random per sequence"],
+    ["Face size", `width and length each &times; ${1 - A.FACE_VARY}&ndash;${1 + A.FACE_VARY}`, "Random per sequence"],
+  ];
+  $("summary").querySelector("tbody").innerHTML = rows.map((r) => `<tr><td>${r[0]}</td><td>${r[1]}</td><td>${r[2]}</td></tr>`).join("") +
+    `<tr><td><b>Alien styles</b></td><td>${A.ALIENS.length} fixed combinations of tentacle, collar, robe shape and trim</td><td>One per sequence</td></tr>`;
+
+  // 1. tentacles
+  A.TENTACLE_SHAPES.forEach((t) => tile($("tentacles"), { ...base, tentacle: t }, t));
+  // 2. collars
+  ["round", "pointed"].forEach((c) => tile($("collars"), { ...base, collar: c }, c));
+  // 3. robe shapes
+  shapes.forEach((s) => {
+    const used = A.ALIENS.filter((a) => a.flare === s.flare && a.length === s.length).length;
+    tile($("shapes"), { ...base, flare: s.flare, length: s.length }, shapeName(s), `flare ${s.flare}, length ${s.length}<br>${used} style${used > 1 ? "s" : ""}`);
+  });
+  // 4. trims
+  trims.forEach((c) => {
+    const names = A.ALIENS.filter((a) => a.trim === c).map((a) => a.name);
+    tile($("trims"), { ...base, trim: c }, `${sw(c)}${c}`, names.join("<br>"), true);
+  });
+  // 5. robe colours
+  A.COLOR_FAMILIES.forEach((fam) => {
+    const lab = document.createElement("div");
+    lab.className = "row-label"; lab.textContent = fam;
+    const g = document.createElement("div"); g.className = "grid";
+    $("robes").append(lab, g);
+    [["darkest", 0], ["middle", 0.5], ["lightest", 1]].forEach(([n, t]) => {
+      const r = robeOf(fam, t);
+      tile(g, { ...base, ...r }, n, `${sw(r.robe)}${r.robe}`);
+    });
+  });
+  // 6. face size
+  [0.9, 1, 1.1].forEach((fh) => [0.9, 1, 1.1].forEach((fw) =>
+    tile($("faces"), { ...base, face_w: fw, face_h: fh }, `width ${fw}, length ${fh}`)));
+  // all styles: one participant's draw (randomTrials deals a different style to every sequence)
+  const sample = A.randomTrials(A.ALIENS.length, 2024, null, {});
+  sample.map((t) => t.style).sort((a, b) => A.ALIENS.indexOf(A.ALIENS_BY_NAME[a.name]) - A.ALIENS.indexOf(A.ALIENS_BY_NAME[b.name]))
+    .forEach((s) => tile($("styles"), s, s.name,
+      `${s.tentacle} &middot; ${s.collar} collar<br>${shapeName(s)} robe<br>trim ${sw(s.trim)} &middot; robe ${sw(s.robe)}${s.robe_family}`, true));
+</script>
+</body>
+</html>
